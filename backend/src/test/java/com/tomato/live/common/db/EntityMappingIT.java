@@ -92,6 +92,7 @@ class EntityMappingIT extends IntegrationTestBase {
         UUID riderId = UUID.randomUUID();
         UUID restaurantId = UUID.randomUUID();
         Instant lastSeen = Instant.parse("2026-12-22T10:15:30.123Z");
+        markLive(riderId); // else the presence reconcile (D17) may flip online -> false before the read below
         new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
             users.saveAll(List.of(new User(riderId, Role.RIDER, "R"), new User(restaurantId, Role.RESTAURANT, "S")));
             users.flush();

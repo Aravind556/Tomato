@@ -2,6 +2,8 @@ package com.tomato.live.admin.controller;
 
 import com.tomato.live.admin.dto.AdminDtos;
 import com.tomato.live.admin.repository.AdminRepository;
+import com.tomato.live.common.redis.RedisCircuitBreaker;
+import com.tomato.live.riders.service.RiderPresenceService;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,10 +31,15 @@ public class AdminController {
 
     private final AdminRepository repository;
     private final HikariDataSource hikari; // null when the DataSource is not Hikari
+    private final RedisCircuitBreaker redisBreaker;
+    private final RiderPresenceService presence;
 
-    public AdminController(AdminRepository repository, DataSource dataSource) {
+    public AdminController(AdminRepository repository, DataSource dataSource, RedisCircuitBreaker redisBreaker,
+                           RiderPresenceService presence) {
         this.repository = repository;
         this.hikari = unwrapHikari(dataSource);
+        this.redisBreaker = redisBreaker;
+        this.presence = presence;
     }
 
     @GetMapping("/riders")
@@ -53,9 +60,24 @@ public class AdminController {
     }
 
     @GetMapping("/metrics")
-    @Operation(summary = "Runtime metrics: DB connection pool (active, idle, pending, total, max)")
+    @Operation(summary = "Runtime metrics: DB connection pool, Redis circuit breaker, rider presence workers",
+            description = "In-memory counters of this instance only; never touches Postgres or Redis, so it answers "
+                    + "during a pool exhaustion or a Redis outage.")
     public AdminDtos.MetricsResponse metrics() {
-        return new AdminDtos.MetricsResponse(dbPool());
+        return new AdminDtos.MetricsResponse(dbPool(), redisBreaker(), riderPresence());
+    }
+
+    private AdminDtos.RedisBreakerMetrics redisBreaker() {
+        RedisCircuitBreaker.Snapshot s = redisBreaker.snapshot();
+        return new AdminDtos.RedisBreakerMetrics(s.state().name(), s.consecutiveFailures(), s.opens(), s.probes(),
+                s.failures(), s.shedByOperation().getOrDefault("ping", 0L), s.shed(),
+                redisBreaker.inRecoveryGrace(presence.offlineWindow()));
+    }
+
+    private AdminDtos.RiderPresenceMetrics riderPresence() {
+        RiderPresenceService.Metrics m = presence.metrics();
+        return new AdminDtos.RiderPresenceMetrics(m.cameOnlineFlushed(), m.cameOnlineUpdates(),
+                m.cameOnlineFlushFailures(), m.sweptOffline(), m.riderWentOfflineEvents(), m.reconcileFixes());
     }
 
     private AdminDtos.DbPool dbPool() {

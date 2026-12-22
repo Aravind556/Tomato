@@ -9,7 +9,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.TestPropertySource;
 
-@TestPropertySource(properties = "app.eval.enabled=false")
+// Workers off: this context (cached for the rest of the run) must not be a SECOND set of presence workers
+// sweeping / reconciling the shared Postgres + Redis behind the main context's step-4 tests (D17). Same
+// context key as before (only this class uses it), so no new cached context.
+@TestPropertySource(properties = {"app.eval.enabled=false", "app.workers.enabled=false"})
 class EvalDisabledIT extends IntegrationTestBase {
 
     @Autowired

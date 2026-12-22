@@ -171,7 +171,7 @@ class DbResetRunnerIT extends IntegrationTestBase {
         UUID customer = insertUser(Role.CUSTOMER);
         AppProperties otherDb = new AppProperties(properties.jwt(), properties.webhook(), properties.eval(),
                 new AppProperties.Db(true, "not_tomato", properties.db().criticalRetry()), properties.admin(), properties.dispatch(),
-                properties.workers(), properties.requireRealSecrets());
+                properties.workers(), properties.riders(), properties.redisBreaker(), properties.requireRealSecrets());
         DbResetRunner guarded = new DbResetRunner(dataSource, jdbc, redis, passwordEncoder, otherDb,
                 transactionManager);
 

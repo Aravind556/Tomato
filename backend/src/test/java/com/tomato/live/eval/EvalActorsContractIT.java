@@ -2,6 +2,7 @@ package com.tomato.live.eval;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.tomato.live.common.config.AppProperties;
 import com.tomato.live.common.config.RedisKeys;
 import com.tomato.live.common.security.Role;
 import com.tomato.live.testsupport.IntegrationTestBase;
@@ -17,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -27,6 +29,9 @@ import tools.jackson.databind.JsonNode;
 class EvalActorsContractIT extends IntegrationTestBase {
 
     private static final String NEAR = "\"near\":{\"lat\":12.9716,\"lng\":77.5946}";
+
+    @Autowired
+    AppProperties properties;
 
     private ApiResponse createActors(String body) {
         return post("/api/eval/actors", null, body);
@@ -142,8 +147,15 @@ class EvalActorsContractIT extends IntegrationTestBase {
                             SELECT floor(extract(epoch FROM last_seen_at) * 1000)::bigint FROM riders WHERE id = :id
                             """).param("id", id).query(Long.class).single();
             Double score = redis.opsForZSet().score(RedisKeys.RIDERS_LAST_SEEN, id.toString());
-            assertThat(score).as("riders:last_seen score uses the DB clock").isNotNull();
-            assertThat(score.longValue()).isEqualTo(lastSeenAtMs);
+            assertThat(score).as("riders:last_seen has the seeded rider").isNotNull();
+            // D19: the score is the never-pinged liveness deadline, shifted from the seed instant; the seed
+            // instant itself (also Postgres last_seen_at) is seeded_at in the rider hash
+            long shift = properties.riders().neverPingedOfflineAfter().minus(properties.dispatch().riderOffline())
+                    .toMillis();
+            assertThat(score.longValue()).isEqualTo(lastSeenAtMs + shift);
+            assertThat(redis.opsForHash().get(RedisKeys.rider(id), "seeded_at"))
+                    .as("seeded_at is the Redis-clock instant also stored as last_seen_at")
+                    .isEqualTo(Long.toString(lastSeenAtMs));
         }
     }
 

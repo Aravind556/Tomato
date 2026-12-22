@@ -8,6 +8,8 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * {@code orders}. Reads are plain JPA; every write is a native statement whose WHERE clause carries
@@ -98,4 +100,19 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
              WHERE id = :orderId AND payment_status = 'PENDING'
             """, nativeQuery = true)
     int markPaymentFailed(UUID orderId);
+
+    /**
+     * Rider presence (D17, {@code RIDER_WENT_OFFLINE}): of {@code ids} (a Postgres array literal,
+     * {@code {id,id}}, read from Redis and possibly stale), returns the existing orders and locks them
+     * {@code FOR KEY SHARE} in id order, the first lock of the offline transaction (order → rider). KEY SHARE is
+     * what the {@code order_events} FK check takes anyway; it conflicts only with {@code FOR UPDATE}, DELETE and
+     * key changes, none of which this app does to orders, and NOT with the {@code FOR NO KEY UPDATE} / plain
+     * UPDATEs of status changes (D9), so it never waits on them. {@code MANDATORY}: a lock outside a transaction
+     * would be released at once.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Query(value = """
+            SELECT id FROM orders WHERE id = ANY(CAST(:ids AS uuid[])) ORDER BY id FOR KEY SHARE
+            """, nativeQuery = true)
+    List<UUID> lockExistingForKeyShare(String ids);
 }

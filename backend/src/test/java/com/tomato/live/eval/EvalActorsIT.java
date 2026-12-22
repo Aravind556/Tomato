@@ -3,6 +3,7 @@ package com.tomato.live.eval;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
+import com.tomato.live.common.config.AppProperties;
 import com.tomato.live.common.config.RedisKeys;
 import com.tomato.live.common.security.JwtService;
 import com.tomato.live.testsupport.IntegrationTestBase;
@@ -25,6 +26,9 @@ class EvalActorsIT extends IntegrationTestBase {
 
     @Autowired
     JwtDecoder jwtDecoder;
+
+    @Autowired
+    AppProperties properties;
 
     private ApiResponse createActors(String body) {
         return post("/api/eval/actors", null, body);
@@ -103,7 +107,11 @@ class EvalActorsIT extends IntegrationTestBase {
 
             Double lastSeen = redis.opsForZSet().score(RedisKeys.RIDERS_LAST_SEEN, id.toString());
             assertThat(lastSeen).isNotNull();
-            assertThat(lastSeen).isCloseTo((double) dbNowMs, within(60_000.0));
+            // D19: a never-pinged rider's liveness score is its seed time shifted by (never-pinged window -
+            // offline window), so the sweep takes it only after the never-pinged window
+            long shift = properties.riders().neverPingedOfflineAfter().minus(properties.dispatch().riderOffline())
+                    .toMillis();
+            assertThat(lastSeen).isCloseTo((double) (dbNowMs + shift), within(60_000.0));
         }
     }
 

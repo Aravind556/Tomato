@@ -2,6 +2,7 @@ package com.tomato.live.testsupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.tomato.live.common.config.RedisKeys;
 import com.tomato.live.common.security.JwtService;
 import com.tomato.live.common.security.Role;
 import java.nio.charset.StandardCharsets;
@@ -9,10 +10,12 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -232,7 +235,14 @@ public abstract class IntegrationTestBase {
         return id;
     }
 
-    /** Rider whose id equals its user id. */
+    /**
+     * Rider whose id equals its user id, online in Postgres AND live in Redis ({@code riders:last_seen} = Redis
+     * now; no GEO position, so dispatch searches never pick another test's fixture). Step 4 (D17): the presence
+     * reconcile marks a rider that is online in Postgres but absent from {@code riders:last_seen} offline, so a
+     * Postgres-only fixture would silently go offline under a test. It stays online for one offline window (60 s),
+     * then the sweeper takes it offline like any silent rider. For "online in Postgres, unknown to Redis" use
+     * {@code RidersITBase.newRider(true)}.
+     */
     protected UUID insertRider(int capacity) {
         UUID id = insertUser(Role.RIDER);
         jdbc.sql("""
@@ -240,7 +250,14 @@ public abstract class IntegrationTestBase {
                         VALUES (:id, :id, :capacity, true, now())
                         """)
                 .param("id", id).param("capacity", capacity).update();
+        markLive(id);
         return id;
+    }
+
+    /** Puts the rider into {@code riders:last_seen} at the Redis server time (as a ping would; no GEO). */
+    protected void markLive(UUID riderId) {
+        long redisNow = redis.execute((RedisCallback<Long>) c -> c.serverCommands().time(TimeUnit.MILLISECONDS));
+        redis.opsForZSet().add(RedisKeys.RIDERS_LAST_SEEN, riderId.toString(), redisNow);
     }
 
     protected UUID insertOrder(UUID customerId, UUID restaurantId, UUID riderId, String status, String idempotencyKey) {

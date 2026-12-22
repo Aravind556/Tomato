@@ -23,7 +23,10 @@ spring:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
-      timeout: 2s
+      # Command timeout: a hung Redis fails a call fast (pings shed with 503, CONTEXT.md D18) instead of
+      # holding request threads. Counts as a circuit-breaker failure (app.redis-breaker).
+      timeout: ${REDIS_COMMAND_TIMEOUT:300ms}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:1s}
       repositories:
         enabled: false
   sql:
@@ -105,5 +108,31 @@ app:
   dispatch:
     offer-ttl: ${OFFER_TTL_SECONDS:30}s
     rider-offline: ${RIDER_OFFLINE_SECONDS:60}s
+  # Rider pings and presence (step 4, CONTEXT.md D17/D18). Offline window = app.dispatch.rider-offline.
+  riders:
+    ping-max-speed-mps: ${RIDER_PING_MAX_SPEED_MPS:70}   # a ping with speed above this (m/s) is a 400
+    max-clock-skew: 60s            # a ping ts further in the future than this is replaced by server time
+    speed-ewma-alpha: 0.3          # weight of the newest speed sample
+    eta-speed-min-kmh: 10          # PRD §3.6 clamp for every speed sample
+    eta-speed-max-kmh: 35
+    eta-speed-default-kmh: 20      # EWMA before any sample
+    batch-size: 500                # ids per SPOP / batched UPDATE / sweep round
+    came-online-flush-interval: 1s # D17: online transitions are flushed to Postgres in batches
+    sweep-interval: 5s
+    reconcile-interval: 60s
+    max-rounds-per-tick: 20        # flush/sweep rounds of batch-size per tick before yielding
+    eval-seed-chunk: 500           # eval riders seeded into Redis per script call
+    worker-shutdown-timeout: 5s    # how long shutdown waits for in-flight presence ticks
+    rider-hash-ttl: 10m            # rider:{id} expires this long after the last ping (ghost cleanup)
+    # D19: an eval-seeded rider that has NEVER pinged stays online this long (instead of the offline window);
+    # its first ping puts it on the normal window. Must be >= app.dispatch.rider-offline, at most 1h.
+    never-pinged-offline-after: ${RIDER_NEVER_PINGED_OFFLINE_SECONDS:600}s
+  # Redis circuit breaker (D18): opens after failure-threshold consecutive failures / timeouts, sheds pings
+  # with 503 + random Retry-After in [retry-after-min, retry-after-max] for open-for, then lets one probe through.
+  redis-breaker:
+    failure-threshold: ${REDIS_BREAKER_FAILURE_THRESHOLD:5}
+    open-for: ${REDIS_BREAKER_OPEN_FOR:5s}
+    retry-after-min: 1s
+    retry-after-max: 5s
   workers:
     enabled: true   # false = no background workers (schedulers, stream consumers) in this process

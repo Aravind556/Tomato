@@ -21,6 +21,8 @@ public record AppProperties(
         Admin admin,
         @DefaultValue Dispatch dispatch,
         @DefaultValue Workers workers,
+        @DefaultValue Riders riders,
+        @DefaultValue RedisBreaker redisBreaker,
         boolean requireRealSecrets) {
 
     private static final String PLACEHOLDER_MARKER = "change-me";
@@ -34,6 +36,22 @@ public record AppProperties(
         }
         if (admin == null) {
             throw new IllegalArgumentException("app.admin.password (ADMIN_PASSWORD) must be set");
+        }
+        if (riders == null) {
+            riders = Riders.DEFAULTS;
+        }
+        if (redisBreaker == null) {
+            redisBreaker = RedisBreaker.DEFAULTS;
+        }
+        if (dispatch != null && dispatch.riderOffline() != null
+                && riders.riderHashTtl().compareTo(dispatch.riderOffline()) <= 0) {
+            throw new IllegalArgumentException(
+                    "app.riders.rider-hash-ttl must be longer than app.dispatch.rider-offline (RIDER_OFFLINE_SECONDS)");
+        }
+        if (dispatch != null && dispatch.riderOffline() != null
+                && riders.neverPingedOfflineAfter().compareTo(dispatch.riderOffline()) < 0) {
+            throw new IllegalArgumentException("app.riders.never-pinged-offline-after "
+                    + "(RIDER_NEVER_PINGED_OFFLINE_SECONDS) must be >= app.dispatch.rider-offline (RIDER_OFFLINE_SECONDS)");
         }
         if (requireRealSecrets) {
             rejectPlaceholder(jwt.secret(), "app.jwt.secret (JWT_SECRET)");
@@ -162,6 +180,135 @@ public record AppProperties(
 
     /** Offer time-to-live ({@code OFFER_TTL_SECONDS}) and rider silence before offline ({@code RIDER_OFFLINE_SECONDS}). */
     public record Dispatch(@DefaultValue("30s") Duration offerTtl, @DefaultValue("60s") Duration riderOffline) {
+    }
+
+    /**
+     * Rider location pings and presence (step 4, CONTEXT.md D17/D18). The offline window itself is
+     * {@code app.dispatch.rider-offline}.
+     *
+     * @param pingMaxSpeedMps         a ping whose {@code speed} (m/s) is above this is a 400 (sane-value cap)
+     * @param maxClockSkew            a ping {@code ts} further than this in the future (Redis clock) is replaced by
+     *                                the server time, so one bad client clock cannot freeze a rider's position
+     * @param speedEwmaAlpha          weight of the newest speed sample in the EWMA, in (0, 1]
+     * @param etaSpeedMinKmh          lower clamp of every speed sample (PRD §3.6: 10 km/h)
+     * @param etaSpeedMaxKmh          upper clamp of every speed sample (PRD §3.6: 35 km/h)
+     * @param etaSpeedDefaultKmh      EWMA value before any sample exists (PRD §3.6: 20 km/h)
+     * @param batchSize               ids per SPOP / per batched UPDATE / per sweep round (flusher, sweeper, reconcile);
+     *                                at most {@value #MAX_BATCH_SIZE} (Lua {@code unpack} limits, see sweep.lua)
+     * @param cameOnlineFlushInterval delay between came-online flushes (D17)
+     * @param sweepInterval           delay between offline sweeps
+     * @param reconcileInterval       delay between Redis/Postgres presence reconciliations
+     * @param maxRoundsPerTick        upper bound of SPOP / sweep rounds in one flush / sweep tick, so one tick
+     *                                cannot run for long (max ids per tick = rounds × batch-size)
+     * @param evalSeedChunk           eval riders per {@code seed_riders.lua} call (each rider is one KEYS entry)
+     * @param workerShutdownTimeout   on shutdown, how long to wait for in-flight presence ticks to finish
+     * @param riderHashTtl            TTL of {@code rider:{id}}, refreshed by every ping: the hash of a rider that
+     *                                stopped pinging (or a deleted rider whose token still works) expires.
+     *                                Must be longer than the offline window
+     * @param neverPingedOfflineAfter how long an eval-seeded rider that has NEVER pinged stays online (D19), instead
+     *                                of the offline window. Its first ping puts it on the normal offline window.
+     *                                Must be >= the offline window and at most {@code MAX_NEVER_PINGED_OFFLINE_AFTER}
+     *                                (1 h). The seeded {@code rider:{id}} hash lives this long + offline window
+     *                                + sweep interval + 1 min
+     */
+    public record Riders(@DefaultValue("70") double pingMaxSpeedMps,
+                         @DefaultValue("60s") Duration maxClockSkew,
+                         @DefaultValue("0.3") double speedEwmaAlpha,
+                         @DefaultValue("10") double etaSpeedMinKmh,
+                         @DefaultValue("35") double etaSpeedMaxKmh,
+                         @DefaultValue("20") double etaSpeedDefaultKmh,
+                         @DefaultValue("500") int batchSize,
+                         @DefaultValue("1s") Duration cameOnlineFlushInterval,
+                         @DefaultValue("5s") Duration sweepInterval,
+                         @DefaultValue("60s") Duration reconcileInterval,
+                         @DefaultValue("20") int maxRoundsPerTick,
+                         @DefaultValue("500") int evalSeedChunk,
+                         @DefaultValue("5s") Duration workerShutdownTimeout,
+                         @DefaultValue("10m") Duration riderHashTtl,
+                         @DefaultValue("10m") Duration neverPingedOfflineAfter) {
+
+        /** Cap of {@code batch-size} and {@code eval-seed-chunk}; Redis' Lua {@code unpack()} fails near 8000. */
+        public static final int MAX_BATCH_SIZE = 5_000;
+        public static final int MAX_ROUNDS_PER_TICK = 1_000;
+        /** Upper bound of {@code never-pinged-offline-after}: a never-pinged rider is a safety net, not a fleet. */
+        public static final Duration MAX_NEVER_PINGED_OFFLINE_AFTER = Duration.ofHours(1);
+
+        public static final Riders DEFAULTS = new Riders(70, Duration.ofSeconds(60), 0.3, 10, 35, 20, 500,
+                Duration.ofSeconds(1), Duration.ofSeconds(5), Duration.ofSeconds(60), 20, 500, Duration.ofSeconds(5),
+                Duration.ofMinutes(10), Duration.ofMinutes(10));
+
+        public Riders {
+            if (!(pingMaxSpeedMps > 0) || Double.isInfinite(pingMaxSpeedMps)) {
+                throw new IllegalArgumentException("app.riders.ping-max-speed-mps must be a positive number");
+            }
+            requirePositive(maxClockSkew, "app.riders.max-clock-skew");
+            if (!(speedEwmaAlpha > 0 && speedEwmaAlpha <= 1)) {
+                throw new IllegalArgumentException("app.riders.speed-ewma-alpha must be in (0, 1]");
+            }
+            if (!(etaSpeedMinKmh > 0 && etaSpeedMinKmh <= etaSpeedDefaultKmh && etaSpeedDefaultKmh <= etaSpeedMaxKmh)
+                    || Double.isInfinite(etaSpeedMaxKmh)) {
+                throw new IllegalArgumentException("app.riders.eta-speed-*-kmh must satisfy 0 < min <= default <= max");
+            }
+            if (batchSize < 1 || batchSize > MAX_BATCH_SIZE) {
+                throw new IllegalArgumentException("app.riders.batch-size must be in 1.." + MAX_BATCH_SIZE);
+            }
+            requirePositive(cameOnlineFlushInterval, "app.riders.came-online-flush-interval");
+            requirePositive(sweepInterval, "app.riders.sweep-interval");
+            requirePositive(reconcileInterval, "app.riders.reconcile-interval");
+            if (maxRoundsPerTick < 1 || maxRoundsPerTick > MAX_ROUNDS_PER_TICK) {
+                throw new IllegalArgumentException("app.riders.max-rounds-per-tick must be in 1.." + MAX_ROUNDS_PER_TICK);
+            }
+            if (evalSeedChunk < 1 || evalSeedChunk > MAX_BATCH_SIZE) {
+                throw new IllegalArgumentException("app.riders.eval-seed-chunk must be in 1.." + MAX_BATCH_SIZE);
+            }
+            requirePositive(workerShutdownTimeout, "app.riders.worker-shutdown-timeout");
+            requirePositive(riderHashTtl, "app.riders.rider-hash-ttl");
+            requirePositive(neverPingedOfflineAfter, "app.riders.never-pinged-offline-after");
+            if (neverPingedOfflineAfter.compareTo(MAX_NEVER_PINGED_OFFLINE_AFTER) > 0) {
+                throw new IllegalArgumentException("app.riders.never-pinged-offline-after "
+                        + "(RIDER_NEVER_PINGED_OFFLINE_SECONDS) must be at most " + MAX_NEVER_PINGED_OFFLINE_AFTER);
+            }
+        }
+
+        private static void requirePositive(Duration value, String name) {
+            if (value == null || value.isNegative() || value.isZero()) {
+                throw new IllegalArgumentException(name + " must be a positive duration");
+            }
+        }
+    }
+
+    /**
+     * Circuit breaker in front of Redis on the ping path and the presence workers (CONTEXT.md D18).
+     *
+     * @param failureThreshold consecutive Redis failures or timeouts that open the breaker
+     * @param openFor          cool-down while OPEN; then one probe call is let through (HALF_OPEN)
+     * @param retryAfterMin    lower bound of the random {@code Retry-After} sent with a shed 503 (whole seconds)
+     * @param retryAfterMax    upper bound of that random value (whole seconds)
+     */
+    public record RedisBreaker(@DefaultValue("5") int failureThreshold,
+                               @DefaultValue("5s") Duration openFor,
+                               @DefaultValue("1s") Duration retryAfterMin,
+                               @DefaultValue("5s") Duration retryAfterMax) {
+
+        public static final RedisBreaker DEFAULTS =
+                new RedisBreaker(5, Duration.ofSeconds(5), Duration.ofSeconds(1), Duration.ofSeconds(5));
+
+        public RedisBreaker {
+            if (failureThreshold < 1) {
+                throw new IllegalArgumentException("app.redis-breaker.failure-threshold must be at least 1");
+            }
+            if (openFor == null || openFor.isNegative() || openFor.isZero()) {
+                throw new IllegalArgumentException("app.redis-breaker.open-for must be a positive duration");
+            }
+            if (retryAfterMin == null || retryAfterMin.toSeconds() < 1 || retryAfterMin.toMillis() % 1000 != 0) {
+                throw new IllegalArgumentException("app.redis-breaker.retry-after-min must be whole seconds, >= 1s");
+            }
+            if (retryAfterMax == null || retryAfterMax.toMillis() % 1000 != 0
+                    || retryAfterMax.compareTo(retryAfterMin) < 0) {
+                throw new IllegalArgumentException(
+                        "app.redis-breaker.retry-after-max must be whole seconds, >= retry-after-min");
+            }
+        }
     }
 
     /**

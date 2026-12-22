@@ -24,6 +24,25 @@ public final class AdminDtos {
     public record DbPool(int active, int idle, int pending, int total, int max) {
     }
 
-    public record MetricsResponse(DbPool dbPool) {
+    /**
+     * Redis circuit breaker (D18): {@code state} CLOSED / OPEN / HALF_OPEN, {@code opens} times it opened,
+     * {@code probes} half-open probes, {@code failures} Redis failures / timeouts, {@code pings_shed} pings answered
+     * 503 without touching Redis, {@code calls_shed} all shed calls, {@code recovery_grace} true while presence
+     * workers must not mark anyone offline.
+     */
+    public record RedisBreakerMetrics(String state, int consecutiveFailures, long opens, long probes, long failures,
+                                      long pingsShed, long callsShed, boolean recoveryGrace) {
+    }
+
+    /**
+     * Rider presence workers (D17): riders marked online by the came-online flush and the number of UPDATE
+     * statements it used, flush failures (ids put back), riders swept offline, RIDER_WENT_OFFLINE events written,
+     * and riders fixed by reconcile (both directions).
+     */
+    public record RiderPresenceMetrics(long cameOnlineFlushed, long cameOnlineUpdates, long cameOnlineFlushFailures,
+                                       long sweptOffline, long riderWentOfflineEvents, long reconcileFixes) {
+    }
+
+    public record MetricsResponse(DbPool dbPool, RedisBreakerMetrics redisBreaker, RiderPresenceMetrics riderPresence) {
     }
 }

@@ -12,8 +12,18 @@ public final class RedisKeys {
 
     /** GEO set of rider positions (member = rider id). */
     public static final String RIDERS_GEO = "riders:geo";
-    /** ZSET rider id → last ping epoch millis (liveness). */
+    /**
+     * ZSET rider id → epoch millis on the Redis clock ({@code TIME}), used only for liveness (membership, sweep
+     * cutoff): the last ping for a rider that has pinged; for a never-pinged eval rider the seed time shifted by
+     * (never-pinged window − offline window) (CONTEXT.md D19). Never read a score as a last-seen time: use
+     * {@code ts} / {@code seeded_at} in {@link #rider(UUID)}.
+     */
     public static final String RIDERS_LAST_SEEN = "riders:last_seen";
+    /**
+     * SET of rider ids whose ping found them absent from {@link #RIDERS_LAST_SEEN} (new or back from offline).
+     * The came-online flusher SPOPs it and marks them online in Postgres in batches (CONTEXT.md D17).
+     */
+    public static final String RIDERS_CAME_ONLINE = "riders:came_online";
     /** STREAM of dispatch jobs. */
     public static final String DISPATCH_JOBS = "dispatch:jobs";
     /** Consumer group on {@link #DISPATCH_JOBS} (a group name, not a key). */
@@ -43,7 +53,11 @@ public final class RedisKeys {
         return OWNED_PREFIXES.stream().anyMatch(key::startsWith);
     }
 
-    /** HASH lat, lng, speed, heading, ts for one rider. */
+    /**
+     * HASH of one rider's newest accepted ping: lat, lng, heading, speed (m/s, as sent), ts (epoch ms, orders
+     * pings only; present = the rider has really pinged, D19), speed_ewma (m/s, clamped samples; ETA input),
+     * seeded_at (epoch ms, eval seed only). Written by {@code lua/ping.lua} and {@code lua/seed_riders.lua}.
+     */
     public static String rider(UUID riderId) {
         return RIDER_PREFIX + riderId;
     }

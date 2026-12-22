@@ -32,7 +32,7 @@ public class EvalController {
     @PostMapping("/actors")
     @SecurityRequirements
     @Operation(summary = "Create test actors (riders, restaurants, customers) with tokens",
-            description = "Riders are created online, within 2 km of `near`, and indexed in Redis GEO. "
+            description = "Riders are created online, within 2 km of `near`, and indexed in Redis GEO (if Redis fails right after creation, the call still succeeds and each rider is indexed on its first ping). "
                     + "Restaurants are placed within ~3 km of `near`. Counts default to 0 (max 1000), "
                     + "rider_capacity defaults to 2 (1..50).")
     public EvalActorsResponse createActors(@Valid @RequestBody(required = false) EvalActorsRequest request) {
