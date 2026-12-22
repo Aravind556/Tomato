@@ -1,0 +1,43 @@
+# Maven / Java
+target/
+*.class
+*.jar
+*.log
+hs_err_pid*
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+out/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Go (simulator)
+sim/bin/
+sim/sim
+*.exe
+*.test
+*.out
+coverage.*
+
+# Claude local settings
+.claude/settings.local.json
+
+# Claude project rules and agent team (kept local, not published)
+CLAUDE.md
+.claude/agents/
+/docs/

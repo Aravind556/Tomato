@@ -1,0 +1,27 @@
+# Production: every value comes from the environment (.env on the box). No defaults for secrets or
+# hosts; a missing value fails startup, and placeholder secrets ("change-me…") are rejected.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT}
+
+app:
+  require-real-secrets: true
+  jwt:
+    secret: ${JWT_SECRET}
+    ttl: ${JWT_TTL_HOURS:24}h
+  webhook:
+    secret: ${PAYMENT_WEBHOOK_SECRET}
+    tolerance: ${WEBHOOK_TOLERANCE_SECONDS:300}s
+  eval:
+    enabled: ${EVAL_HOOKS_ENABLED}
+  db:
+    reset-on-start: ${DB_RESET_ON_START}
+  admin:
+    email: ${ADMIN_EMAIL}
+    password: ${ADMIN_PASSWORD}

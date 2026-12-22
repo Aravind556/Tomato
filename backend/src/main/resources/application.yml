@@ -1,0 +1,96 @@
+# Base configuration. Every value can be overridden by an env var (CONTEXT.md §8).
+# Secrets have no usable default here: the app refuses to start without JWT_SECRET / ADMIN_PASSWORD /
+# PAYMENT_WEBHOOK_SECRET. There are no Postgres / Redis host or port defaults either, so the app can never
+# silently reach a developer's own Postgres / Redis on 5432 / 6379: use the local profile
+# (127.0.0.1:15432 / 16379) or set DB_URL / REDIS_HOST / REDIS_PORT.
+spring:
+  application:
+    name: tomato-live
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER:tomato}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 5000
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT}
+      timeout: 2s
+      repositories:
+        enabled: false
+  sql:
+    init:
+      mode: never   # schema.sql is applied by DbResetRunner only
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none   # schema.sql owns the tables
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 100
+        order_inserts: true
+  jackson:
+    time-zone: UTC
+  mvc:
+    problemdetails:
+      enabled: false
+
+server:
+  port: 8080
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
+    whitelabel:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  api-docs:
+    path: /docs/openapi.json
+  swagger-ui:
+    path: /docs
+    operations-sorter: alpha
+    tags-sorter: alpha
+  show-actuator: false
+
+logging:
+  pattern:
+    level: "%5p [request_id=%X{request_id:-}]"
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:}
+    ttl: ${JWT_TTL_HOURS:24}h
+  webhook:
+    secret: ${PAYMENT_WEBHOOK_SECRET:}
+    tolerance: ${WEBHOOK_TOLERANCE_SECONDS:300}s
+  eval:
+    enabled: ${EVAL_HOOKS_ENABLED:false}
+  db:
+    reset-on-start: ${DB_RESET_ON_START:true}
+    expected-name: tomato   # DbResetRunner refuses to wipe any other database
+  admin:
+    email: ${ADMIN_EMAIL:admin@tomato.local}
+    password: ${ADMIN_PASSWORD:}
+  dispatch:
+    offer-ttl: ${OFFER_TTL_SECONDS:30}s
+    rider-offline: ${RIDER_OFFLINE_SECONDS:60}s
+  workers:
+    enabled: true   # false = no background workers (schedulers, stream consumers) in this process
