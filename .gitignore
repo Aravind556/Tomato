@@ -24,7 +24,7 @@ Thumbs.db
 # Secrets
 .env
 .env.*
-!.env.example
+
 
 # Go (simulator)
 sim/bin/
