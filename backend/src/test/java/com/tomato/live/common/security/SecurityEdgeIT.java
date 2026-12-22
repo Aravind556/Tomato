@@ -3,6 +3,8 @@ package com.tomato.live.common.security;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tomato.live.testsupport.IntegrationTestBase;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -42,7 +44,8 @@ class SecurityEdgeIT extends IntegrationTestBase {
     @Test
     void nonBearerAuthorizationSchemesAreUnauthenticated() {
         ApiResponse basic = request(HttpMethod.GET, ADMIN_ROUTE, null, null,
-                Map.of("Authorization", "Basic YWRtaW46YWRtaW4="));
+                Map.of("Authorization", "Basic " + Base64.getEncoder()
+                        .encodeToString("not-a-user:not-a-password".getBytes(StandardCharsets.UTF_8))));
         assertErrorEnvelope(basic, 401, "UNAUTHENTICATED");
 
         ApiResponse emptyBearer = request(HttpMethod.GET, ADMIN_ROUTE, null, null, Map.of("Authorization", "Bearer "));
