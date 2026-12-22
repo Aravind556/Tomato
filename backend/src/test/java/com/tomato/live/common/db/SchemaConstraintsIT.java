@@ -90,7 +90,7 @@ class SchemaConstraintsIT extends IntegrationTestBase {
     @Test
     void paymentEventIdIsThePrimaryKey() {
         String sql = "INSERT INTO payment_events (event_id, type, outcome) VALUES ('evt_1_" + UUID.randomUUID()
-                + "', 'payment.succeeded', 'PAYMENT_SUCCEEDED')";
+                + "', 'payment.succeeded', 'PAID')";
         jdbc.sql(sql).update();
 
         assertThatThrownBy(() -> jdbc.sql(sql).update()).isInstanceOf(DataIntegrityViolationException.class);

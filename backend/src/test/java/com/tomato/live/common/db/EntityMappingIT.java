@@ -136,7 +136,7 @@ class EntityMappingIT extends IntegrationTestBase {
         UUID offerId = insertOffer(orderId, rider, "ACCEPTED");
         jdbc.sql("""
                         INSERT INTO payment_events (event_id, order_id, type, amount, signature_ts, outcome)
-                        VALUES ('evt_map_1', :order, 'payment.succeeded', 100.00, 1766400000, 'APPLIED')
+                        VALUES ('evt_map_1', :order, 'payment.succeeded', 100.00, 1766400000, 'PAID')
                         """).param("order", orderId).update();
 
         Order order = em.find(Order.class, orderId);
@@ -167,6 +167,9 @@ class EntityMappingIT extends IntegrationTestBase {
         assertThat(payment.getAmount()).isEqualByComparingTo("100.00");
         assertThat(payment.getSignatureTs()).isEqualTo(1766400000L);
         assertThat(payment.getReceivedAt()).isNotNull();
+        assertThat(payment.getEventId()).isEqualTo("evt_map_1");
+        assertThat(payment.getType()).isEqualTo("payment.succeeded");
+        assertThat(payment.getOutcome()).isEqualTo("PAID");
     }
 
     /**

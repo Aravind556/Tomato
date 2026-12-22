@@ -63,4 +63,39 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             """, nativeQuery = true)
     int transition(UUID orderId, String fromStatus, String toStatus, String reason, boolean requirePaid,
                    boolean requireRider, boolean requireRiderMatch, UUID callerId);
+
+    /** The payment-relevant columns of an order (aliases are quoted so they map to the getters). */
+    interface PaymentView {
+        BigDecimal getTotal();
+
+        String getPaymentStatus();
+
+        String getStatus();
+    }
+
+    /**
+     * Locks the order row ({@code FOR NO KEY UPDATE}, CONTEXT §5) and returns what the payment webhook
+     * needs. Deliveries for one order are serialised here, so the checks after it cannot go stale.
+     */
+    @Query(value = """
+            SELECT total AS "total", payment_status AS "paymentStatus", status AS "status"
+              FROM orders WHERE id = :orderId FOR NO KEY UPDATE
+            """, nativeQuery = true)
+    Optional<PaymentView> lockPaymentView(UUID orderId);
+
+    /** PENDING (or an earlier FAILED attempt) → PAID. Returns 1, or 0 when already PAID. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+            UPDATE orders SET payment_status = 'PAID', updated_at = statement_timestamp()
+             WHERE id = :orderId AND payment_status IN ('PENDING', 'FAILED')
+            """, nativeQuery = true)
+    int markPaid(UUID orderId);
+
+    /** PENDING → FAILED (a PAID order is never downgraded). Returns 1, or 0 when not PENDING. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+            UPDATE orders SET payment_status = 'FAILED', updated_at = statement_timestamp()
+             WHERE id = :orderId AND payment_status = 'PENDING'
+            """, nativeQuery = true)
+    int markPaymentFailed(UUID orderId);
 }

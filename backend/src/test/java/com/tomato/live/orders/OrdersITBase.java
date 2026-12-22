@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.http.HttpMethod;
 
 /** Shared fixtures for the order ITs: actors, create / status calls through HTTP, native test hints. */
-abstract class OrdersITBase extends IntegrationTestBase {
+public abstract class OrdersITBase extends IntegrationTestBase {
 
     /** One customer, one restaurant (12.97, 77.59, prep 15 min) and one rider (capacity 2), with tokens. */
     protected record Actors(UUID customer, String customerToken, UUID restaurant, String restaurantToken,

@@ -71,8 +71,11 @@ public record AppProperties(
         }
     }
 
-    /** Payment webhook HMAC secret ({@code PAYMENT_WEBHOOK_SECRET}) and timestamp tolerance. */
-    public record Webhook(String secret, Duration tolerance) {
+    /**
+     * Payment webhook HMAC secret ({@code PAYMENT_WEBHOOK_SECRET}), timestamp tolerance and the maximum request
+     * body ({@code WEBHOOK_MAX_BODY_BYTES}, default 65536; larger bodies are refused before they are buffered).
+     */
+    public record Webhook(String secret, Duration tolerance, @DefaultValue("65536") int maxBodyBytes) {
 
         public Webhook {
             if (secret == null || secret.isBlank()) {
@@ -81,11 +84,14 @@ public record AppProperties(
             if (tolerance == null) {
                 tolerance = Duration.ofSeconds(300);
             }
+            if (maxBodyBytes <= 0) {
+                throw new IllegalArgumentException("app.webhook.max-body-bytes (WEBHOOK_MAX_BODY_BYTES) must be > 0");
+            }
         }
 
         @Override
         public String toString() {
-            return "Webhook[secret=***, tolerance=" + tolerance + "]";
+            return "Webhook[secret=***, tolerance=" + tolerance + ", maxBodyBytes=" + maxBodyBytes + "]";
         }
     }
 

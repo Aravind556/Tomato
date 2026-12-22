@@ -91,6 +91,7 @@ class AppPropertiesTest {
         assertThat(p.requireRealSecrets()).isFalse();
         assertThat(p.jwt().ttl()).isEqualTo(Duration.ofHours(24));
         assertThat(p.webhook().tolerance()).isEqualTo(Duration.ofSeconds(300));
+        assertThat(p.webhook().maxBodyBytes()).isEqualTo(65536);
         assertThat(p.db().resetOnStart()).isTrue();
         assertThat(p.db().expectedName()).isEqualTo("tomato");
         assertThat(p.db().criticalRetry().maxAttempts()).isEqualTo(5);

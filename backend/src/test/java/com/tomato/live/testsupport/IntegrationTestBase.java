@@ -50,7 +50,11 @@ public abstract class IntegrationTestBase {
     public static final String ADMIN_EMAIL = "admin@test.local";
     public static final String ADMIN_PASSWORD = "admin-test-password";
     public static final String JWT_SECRET = "integration-test-jwt-secret-0123456789abcdef";
-    public static final String WEBHOOK_SECRET = "whsec_aiopen_r2_test";
+    /**
+     * Deliberately NOT the grader/deployment secret ({@code whsec_aiopen_r2_test}): if production code ever
+     * hard-coded that value instead of reading {@code app.webhook.secret}, every webhook IT would fail.
+     */
+    public static final String WEBHOOK_SECRET = "whsec_integration_tests_only_5d2e";
 
     protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:16"))
             .withDatabaseName("tomato")

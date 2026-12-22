@@ -18,6 +18,7 @@ app:
   webhook:
     secret: ${PAYMENT_WEBHOOK_SECRET}
     tolerance: ${WEBHOOK_TOLERANCE_SECONDS:300}s
+    max-body-bytes: ${WEBHOOK_MAX_BODY_BYTES:65536}
   eval:
     enabled: ${EVAL_HOOKS_ENABLED}
   db:
