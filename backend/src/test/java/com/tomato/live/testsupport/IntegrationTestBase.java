@@ -55,7 +55,10 @@ public abstract class IntegrationTestBase {
     protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:16"))
             .withDatabaseName("tomato")
             .withUsername("tomato")
-            .withPassword("tomato");
+            .withPassword("tomato")
+            // Spring caches one app context per distinct test configuration (~6 today), each with its own
+            // Hikari pool, plus raw lock connections in race tests: the default 100 runs out.
+            .withCommand("postgres", "-c", "max_connections=300");
 
     @SuppressWarnings("resource")
     protected static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7"))
@@ -73,6 +76,9 @@ public abstract class IntegrationTestBase {
         });
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        // cached contexts keep their pools open; idle ones should not hold 20 connections each
+        registry.add("spring.datasource.hikari.minimum-idle", () -> 2);
+        registry.add("spring.datasource.hikari.idle-timeout", () -> 10_000); // ms (Hikari binds a long, not a Duration)
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.jwt.secret", () -> JWT_SECRET);

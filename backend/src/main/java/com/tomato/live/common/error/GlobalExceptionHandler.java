@@ -1,7 +1,9 @@
 package com.tomato.live.common.error;
 
+import com.tomato.live.common.db.DbRetry;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import java.sql.SQLTransientConnectionException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,12 +41,17 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  * {"error":{"code","message","details","request_id"}}, always as application/json. Framework exceptions
  * (404, 405, 406, 415, malformed JSON, bean validation, missing headers) are routed through
  * {@link #handleExceptionInternal} so none of them fall back to Spring's default bodies.
+ * A DB pool-acquisition timeout anywhere in an unexpected exception's cause chain becomes
+ * 503 SERVICE_UNAVAILABLE with {@code Retry-After: 1} (CONTEXT.md D14; critical writes reach this only after
+ * {@link DbRetry} gave up); everything else is 500 INTERNAL_ERROR.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+    private static final String RETRY_AFTER_SECONDS = "1";
+    private static final String SERVICE_UNAVAILABLE_MESSAGE = "Service temporarily unavailable, retry shortly";
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Object> handleApi(ApiException ex, HttpServletRequest request) {
@@ -77,6 +84,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> handleUnexpected(Exception ex, HttpServletRequest request) {
+        SQLTransientConnectionException poolTimeout = DbRetry.poolAcquisitionTimeout(ex);
+        if (poolTimeout != null) {
+            // Hikari's message (pool name, total/active/idle/waiting) goes to the log only, never to the client.
+            log.warn("event=db_pool_exhausted path={} type={} cause=\"{}\"", request.getRequestURI(),
+                    ex.getClass().getName(), poolTimeout.getMessage());
+            HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS);
+            return envelope(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.SERVICE_UNAVAILABLE,
+                    SERVICE_UNAVAILABLE_MESSAGE, Map.of(), headers, request);
+        }
         log.error("event=unhandled_exception path={} type={}", request.getRequestURI(), ex.getClass().getName(), ex);
         return envelope(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCode.INTERNAL_ERROR, "Internal server error", Map.of(),
                 new HttpHeaders(), request);
@@ -162,6 +179,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         }
         if (status >= 500) {
             log.error("event=framework_error status={} type={}", status, ex.getClass().getName(), ex);
+        }
+        if (status == HttpStatus.SERVICE_UNAVAILABLE.value()) {
+            // same shape as the pool-exhaustion 503 (CONTEXT.md §3: SERVICE_UNAVAILABLE carries Retry-After)
+            message = SERVICE_UNAVAILABLE_MESSAGE;
+            HttpHeaders withRetry = new HttpHeaders();
+            if (headers != null) {
+                withRetry.putAll(headers);
+            }
+            withRetry.set(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS);
+            headers = withRetry;
         }
         return envelope(HttpStatus.valueOf(status), ErrorCode.forStatus(status), message, details, headers,
                 servletRequest);

@@ -33,7 +33,10 @@ public enum ErrorCode {
 
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS),
 
-    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR);
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR),
+
+    /** Transient overload (DB pool exhausted); retryable, sent with {@code Retry-After}. */
+    SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE);
 
     private final HttpStatus status;
 
@@ -59,6 +62,7 @@ public enum ErrorCode {
             case 406 -> NOT_ACCEPTABLE;
             case 415 -> UNSUPPORTED_MEDIA_TYPE;
             case 429 -> RATE_LIMITED;
+            case 503 -> SERVICE_UNAVAILABLE;
             default -> httpStatus >= 500 ? INTERNAL_ERROR : VALIDATION_FAILED;
         };
     }

@@ -2,21 +2,21 @@ package com.tomato.live.common.db;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.tomato.live.actors.Restaurant;
-import com.tomato.live.actors.RestaurantRepository;
-import com.tomato.live.actors.Rider;
-import com.tomato.live.actors.RiderRepository;
-import com.tomato.live.auth.User;
-import com.tomato.live.auth.UserRepository;
+import com.tomato.live.restaurants.entity.Restaurant;
+import com.tomato.live.restaurants.repository.RestaurantRepository;
+import com.tomato.live.riders.entity.Rider;
+import com.tomato.live.riders.repository.RiderRepository;
+import com.tomato.live.auth.entity.User;
+import com.tomato.live.auth.repository.UserRepository;
 import com.tomato.live.common.security.Role;
-import com.tomato.live.dispatch.Offer;
-import com.tomato.live.dispatch.OfferStatus;
-import com.tomato.live.orders.Order;
-import com.tomato.live.orders.OrderEvent;
-import com.tomato.live.orders.OrderEventType;
-import com.tomato.live.orders.OrderStatus;
-import com.tomato.live.orders.PaymentStatus;
-import com.tomato.live.payments.PaymentEvent;
+import com.tomato.live.dispatch.entity.Offer;
+import com.tomato.live.dispatch.entity.OfferStatus;
+import com.tomato.live.orders.entity.Order;
+import com.tomato.live.events.entity.OrderEvent;
+import com.tomato.live.events.entity.OrderEventType;
+import com.tomato.live.orders.entity.OrderStatus;
+import com.tomato.live.orders.entity.PaymentStatus;
+import com.tomato.live.payments.entity.PaymentEvent;
 import com.tomato.live.testsupport.IntegrationTestBase;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -207,13 +207,16 @@ class EntityMappingIT extends IntegrationTestBase {
         UUID customer = insertUser(Role.CUSTOMER);
         UUID orderId = insertOrder(customer, insertRestaurant(), null, "PLACED", "map-2");
 
-        UUID eventId = new TransactionTemplate(transactionManager).execute(s -> {
-            OrderEvent event = new OrderEvent(orderId, OrderEventType.STATUS_CHANGED, OrderStatus.PLACED,
-                    OrderStatus.CANCELLED, customer, Role.CUSTOMER,
-                    Map.of("from", "PLACED", "to", "CANCELLED", "attempt", 2));
-            em.persist(event);
-            return event.getId();
-        });
+        // order_events rows are only ever inserted natively (OrderEventLog); the DB fills id, seq and at.
+        UUID eventId = jdbc.sql("""
+                        INSERT INTO order_events (order_id, type, from_status, to_status, actor_id, actor_role, payload)
+                        VALUES (:order, 'STATUS_CHANGED', 'PLACED', 'CANCELLED', :actor, 'CUSTOMER',
+                                CAST(:payload AS jsonb))
+                        RETURNING id
+                        """)
+                .param("order", orderId).param("actor", customer)
+                .param("payload", "{\"from\":\"PLACED\",\"to\":\"CANCELLED\",\"attempt\":2}")
+                .query(UUID.class).single();
 
         Map<String, Object> row = jdbc.sql("""
                         SELECT type, from_status, to_status, actor_role, payload->>'to' AS payload_to,
@@ -231,6 +234,10 @@ class EntityMappingIT extends IntegrationTestBase {
 
         OrderEvent loaded = em.find(OrderEvent.class, eventId);
         assertThat(loaded.getType()).isEqualTo(OrderEventType.STATUS_CHANGED);
+        assertThat(loaded.getFromStatus()).isEqualTo(OrderStatus.PLACED);
+        assertThat(loaded.getToStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(loaded.getActorId()).isEqualTo(customer);
+        assertThat(loaded.getActorRole()).isEqualTo(Role.CUSTOMER);
         assertThat(loaded.getPayload()).containsEntry("to", "CANCELLED");
         assertThat(loaded.getSeq()).isNotNull();
         assertThat(loaded.getAt()).isNotNull();

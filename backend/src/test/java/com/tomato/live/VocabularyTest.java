@@ -3,10 +3,10 @@ package com.tomato.live;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tomato.live.common.security.Role;
-import com.tomato.live.dispatch.OfferStatus;
-import com.tomato.live.orders.OrderEventType;
-import com.tomato.live.orders.OrderStatus;
-import com.tomato.live.orders.PaymentStatus;
+import com.tomato.live.dispatch.entity.OfferStatus;
+import com.tomato.live.events.entity.OrderEventType;
+import com.tomato.live.orders.entity.OrderStatus;
+import com.tomato.live.orders.entity.PaymentStatus;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;

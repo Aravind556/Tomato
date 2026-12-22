@@ -35,6 +35,25 @@ class AdminIT extends IntegrationTestBase {
     }
 
     @Test
+    void metricsShowTheDbPool() {
+        ApiResponse res = get("/api/admin/metrics", adminToken());
+
+        assertThat(res.status()).isEqualTo(200);
+        assertThat(names(res.body())).contains("db_pool");
+        JsonNode pool = res.body().get("db_pool");
+        assertThat(names(pool)).containsExactlyInAnyOrder("active", "idle", "pending", "total", "max");
+        for (String field : names(pool)) {
+            assertThat(pool.get(field).isIntegralNumber()).as(field).isTrue();
+            assertThat(pool.get(field).asInt()).as(field).isGreaterThanOrEqualTo(0);
+        }
+        assertThat(pool.get("max").asInt()).isEqualTo(20);
+        assertThat(pool.get("total").asInt()).isLessThanOrEqualTo(20);
+
+        assertErrorEnvelope(get("/api/admin/metrics", tokenFor(UUID.randomUUID(), Role.CUSTOMER)), 403,
+                "FORBIDDEN");
+    }
+
+    @Test
     void invariantsAreZeroOnCleanDataAndDetectViolations() {
         String admin = adminToken();
         ApiResponse clean = get("/api/admin/invariants", admin);

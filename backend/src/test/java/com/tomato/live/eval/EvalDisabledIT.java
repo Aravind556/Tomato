@@ -2,6 +2,7 @@ package com.tomato.live.eval;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.tomato.live.eval.controller.EvalController;
 import com.tomato.live.testsupport.IntegrationTestBase;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

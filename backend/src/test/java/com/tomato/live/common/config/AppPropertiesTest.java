@@ -12,6 +12,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.PropertySource;
@@ -91,6 +93,9 @@ class AppPropertiesTest {
         assertThat(p.webhook().tolerance()).isEqualTo(Duration.ofSeconds(300));
         assertThat(p.db().resetOnStart()).isTrue();
         assertThat(p.db().expectedName()).isEqualTo("tomato");
+        assertThat(p.db().criticalRetry().maxAttempts()).isEqualTo(5);
+        assertThat(p.db().criticalRetry().initialBackoff()).isEqualTo(Duration.ofMillis(200));
+        assertThat(p.db().criticalRetry().maxBackoff()).isEqualTo(Duration.ofSeconds(2));
         assertThat(p.eval().enabled()).isFalse();
         assertThat(p.workers().enabled()).isTrue();
         assertThat(p.dispatch().offerTtl()).isEqualTo(Duration.ofSeconds(30));
@@ -106,6 +111,52 @@ class AppPropertiesTest {
         if (new ClassPathResource("application-local.yml").exists()) {
             assertThat(yaml("application-local.yml").getProperty("app.require-real-secrets")).isNotEqualTo(true);
         }
+    }
+
+    /**
+     * D14 / user requirement: a critical write that never gets a connection gives up in under 30 s. Worst case =
+     * max-attempts × Hikari connection-timeout + the un-jittered backoff ceilings between attempts (jitter only
+     * shortens a sleep). Checked for the defaults every profile resolves (env placeholders → their defaults).
+     */
+    @Test
+    void criticalWriteWorstCaseStaysUnderThirtySecondsInEveryProfile() throws Exception {
+        for (String profile : List.of("application.yml", "application-local.yml", "application-prod.yml")) {
+            Binder binder = layered(profile);
+            AppProperties.CriticalRetry retry = binder.bind("app.db.critical-retry", AppProperties.CriticalRetry.class)
+                    .orElse(AppProperties.CriticalRetry.DEFAULTS);
+            long acquireMs = binder.bind("spring.datasource.hikari.connection-timeout", Long.class).get();
+
+            long sleepsMs = 0;
+            Duration backoff = retry.initialBackoff();
+            for (int retryNo = 1; retryNo < retry.maxAttempts(); retryNo++) {
+                sleepsMs += backoff.toMillis();
+                backoff = backoff.multipliedBy(2).compareTo(retry.maxBackoff()) <= 0
+                        ? backoff.multipliedBy(2) : retry.maxBackoff();
+            }
+            long worstMs = retry.maxAttempts() * acquireMs + sleepsMs;
+
+            assertThat(retry).as(profile).isEqualTo(AppProperties.CriticalRetry.DEFAULTS);
+            assertThat(acquireMs).as(profile + " connection-timeout (ms)").isEqualTo(5_000);
+            assertThat(worstMs).as(profile + " worst case (ms)").isEqualTo(28_000).isLessThan(30_000);
+        }
+    }
+
+    /** D14: Hikari leak detection is a local-only diagnostic (10 s); test/prod pools do not run it. */
+    @Test
+    void leakDetectionIsOnlyEnabledInTheLocalProfile() throws Exception {
+        String key = "spring.datasource.hikari.leak-detection-threshold";
+        assertThat(layered("application-local.yml").bind(key, Long.class).get()).isEqualTo(10_000L);
+        assertThat(layered("application.yml").bind(key, Long.class).isBound()).isFalse();
+        assertThat(layered("application-prod.yml").bind(key, Long.class).isBound()).isFalse();
+    }
+
+    /** {@code profileFile} over {@code application.yml}, placeholders resolved against those two files only. */
+    private static Binder layered(String profileFile) throws Exception {
+        List<PropertySource<?>> sources = profileFile.equals("application.yml")
+                ? List.of(yaml("application.yml"))
+                : List.of(yaml(profileFile), yaml("application.yml"));
+        return new Binder(ConfigurationPropertySources.from(sources),
+                new PropertySourcesPlaceholdersResolver(sources));
     }
 
     private static PropertySource<?> yaml(String name) throws Exception {

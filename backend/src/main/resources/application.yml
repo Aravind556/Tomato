@@ -15,6 +15,9 @@ spring:
     password: ${DB_PASSWORD:}
     hikari:
       maximum-pool-size: 20
+      # Max wait (ms, a long: Hikari does not bind Duration strings like "5s") for a pooled connection.
+      # This is ONE acquisition attempt. Reads / admin then get 503 SERVICE_UNAVAILABLE + Retry-After: 1
+      # (GlobalExceptionHandler); critical writes retry first (app.db.critical-retry, CONTEXT.md D14).
       connection-timeout: 5000
   data:
     redis:
@@ -86,6 +89,15 @@ app:
   db:
     reset-on-start: ${DB_RESET_ON_START:true}
     expected-name: tomato   # DbResetRunner refuses to wipe any other database
+    # Critical writes (order create, status change) retry when no pooled connection was available
+    # (DbRetry, CONTEXT.md D14): backoff starts at initial-backoff, doubles, capped at max-backoff; jitter only
+    # shortens a sleep (random in [backoff/2, backoff]). Worst case with these defaults and the 5 s
+    # connection-timeout: 5 x 5 s + 200 + 400 + 800 + 1600 ms = ~28 s, under 30 s. Raising max-attempts or
+    # connection-timeout raises that bound.
+    critical-retry:
+      max-attempts: ${DB_CRITICAL_RETRY_MAX_ATTEMPTS:5}
+      initial-backoff: ${DB_CRITICAL_RETRY_INITIAL_BACKOFF:200ms}
+      max-backoff: ${DB_CRITICAL_RETRY_MAX_BACKOFF:2s}
   admin:
     email: ${ADMIN_EMAIL:admin@tomato.local}
     password: ${ADMIN_PASSWORD:}

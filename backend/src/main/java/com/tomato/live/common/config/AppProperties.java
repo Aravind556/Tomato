@@ -94,10 +94,45 @@ public record AppProperties(
     }
 
     /**
-     * {@code DB_RESET_ON_START} and the database name the reset is allowed to wipe
-     * (DbResetRunner refuses any other database).
+     * {@code DB_RESET_ON_START}, the database name the reset is allowed to wipe (DbResetRunner refuses any
+     * other database) and the retry budget of critical writes on pool exhaustion ({@code DbRetry}, D14).
      */
-    public record Db(@DefaultValue("true") boolean resetOnStart, @DefaultValue("tomato") String expectedName) {
+    public record Db(@DefaultValue("true") boolean resetOnStart, @DefaultValue("tomato") String expectedName,
+                     @DefaultValue CriticalRetry criticalRetry) {
+
+        public Db {
+            if (criticalRetry == null) {
+                criticalRetry = CriticalRetry.DEFAULTS;
+            }
+        }
+    }
+
+    /**
+     * Retry of critical writes (order create, status change; step 5: offer accept) when no pooled connection
+     * could be acquired. Each attempt waits up to Hikari's {@code connection-timeout}, then sleeps a jittered
+     * backoff that starts at {@code initialBackoff}, doubles, and is capped at {@code maxBackoff}. Jitter only
+     * shortens a sleep. Defaults, worst case: 5 × 5 s wait + 200 + 400 + 800 + 1600 ms ≈ 28 s (< 30 s).
+     */
+    public record CriticalRetry(@DefaultValue("5") int maxAttempts, @DefaultValue("200ms") Duration initialBackoff,
+                                @DefaultValue("2s") Duration maxBackoff) {
+
+        public static final CriticalRetry DEFAULTS =
+                new CriticalRetry(5, Duration.ofMillis(200), Duration.ofSeconds(2));
+
+        public CriticalRetry {
+            if (maxAttempts < 1) {
+                throw new IllegalArgumentException(
+                        "app.db.critical-retry.max-attempts (DB_CRITICAL_RETRY_MAX_ATTEMPTS) must be at least 1");
+            }
+            if (initialBackoff == null || initialBackoff.isNegative()) {
+                throw new IllegalArgumentException(
+                        "app.db.critical-retry.initial-backoff (DB_CRITICAL_RETRY_INITIAL_BACKOFF) must be >= 0");
+            }
+            if (maxBackoff == null || maxBackoff.compareTo(initialBackoff) < 0) {
+                throw new IllegalArgumentException(
+                        "app.db.critical-retry.max-backoff (DB_CRITICAL_RETRY_MAX_BACKOFF) must be >= initial-backoff");
+            }
+        }
     }
 
     /** Seeded admin account ({@code ADMIN_EMAIL}, {@code ADMIN_PASSWORD}). */

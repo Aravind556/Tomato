@@ -38,6 +38,7 @@ class ErrorCodeTest {
         CONTRACT.put("AMOUNT_MISMATCH", 422);
         CONTRACT.put("RATE_LIMITED", 429);
         CONTRACT.put("INTERNAL_ERROR", 500);
+        CONTRACT.put("SERVICE_UNAVAILABLE", 503);
     }
 
     @Test
@@ -60,7 +61,8 @@ class ErrorCodeTest {
         assertThat(ErrorCode.forStatus(413)).isEqualTo(ErrorCode.VALIDATION_FAILED);
         assertThat(ErrorCode.forStatus(429)).isEqualTo(ErrorCode.RATE_LIMITED);
         assertThat(ErrorCode.forStatus(500)).isEqualTo(ErrorCode.INTERNAL_ERROR);
-        assertThat(ErrorCode.forStatus(503)).isEqualTo(ErrorCode.INTERNAL_ERROR);
+        assertThat(ErrorCode.forStatus(502)).isEqualTo(ErrorCode.INTERNAL_ERROR);
+        assertThat(ErrorCode.forStatus(503)).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
     }
 
     @Test

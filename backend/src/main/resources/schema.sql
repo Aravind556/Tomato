@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS orders (
     total            numeric(10, 2) NOT NULL,
     dropoff_lat      double precision NOT NULL,
     dropoff_lng      double precision NOT NULL,
+    dropoff_address  text,  -- optional free text from the order body (step 2)
     idempotency_key  text NOT NULL,
     request_hash     text NOT NULL,
     dispatch_attempt int NOT NULL DEFAULT 0,
