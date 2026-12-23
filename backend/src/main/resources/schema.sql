@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS orders (
     dispatch_attempt int NOT NULL DEFAULT 0,
     cancel_reason    text,
     promised_at      timestamptz,
+    ready_at         timestamptz,  -- step 5: "READY since", set by the ACCEPTED -> READY transition (DB clock)
     assigned_at      timestamptz,
     created_at       timestamptz NOT NULL DEFAULT now(),
     updated_at       timestamptz NOT NULL DEFAULT now(),
@@ -80,6 +81,10 @@ CREATE INDEX IF NOT EXISTS orders_customer_idx ON orders (customer_id, created_a
 CREATE INDEX IF NOT EXISTS orders_restaurant_idx ON orders (restaurant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS orders_status_idx ON orders (status);
 CREATE INDEX IF NOT EXISTS orders_rider_idx ON orders (rider_id) WHERE rider_id IS NOT NULL;
+-- Step 5: also added to a schema created before it (DB_RESET_ON_START=false keeps existing tables).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS ready_at timestamptz;
+-- Step 5 dispatch reconciler (outbox): READY orders still waiting for a rider, oldest dispatch activity first.
+CREATE INDEX IF NOT EXISTS orders_dispatch_backlog_idx ON orders (updated_at) WHERE status = 'READY' AND rider_id IS NULL;
 
 -- The order "logs" read by AI support. seq gives a deterministic order for events written in the
 -- same transaction (at = clock_timestamp() also differs within a transaction).

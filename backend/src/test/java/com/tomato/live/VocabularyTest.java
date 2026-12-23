@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tomato.live.common.security.Role;
 import com.tomato.live.dispatch.entity.OfferStatus;
+import com.tomato.live.dispatch.repository.DispatchQueue;
+import com.tomato.live.dispatch.service.CandidateSearch;
 import com.tomato.live.events.entity.OrderEventType;
+import com.tomato.live.orders.entity.DispatchState;
 import com.tomato.live.orders.entity.OrderStatus;
 import com.tomato.live.orders.entity.PaymentStatus;
 import com.tomato.live.payments.entity.PaymentOutcome;
@@ -33,11 +36,17 @@ class VocabularyTest {
                 .containsExactly("PAID", "MARKED_FAILED", "IGNORED_ALREADY_PAID", "IGNORED_ALREADY_FAILED");
         assertThat(names(OfferStatus.class))
                 .containsExactly("PENDING", "ACCEPTED", "DECLINED", "EXPIRED", "CANCELLED");
+        assertThat(names(DispatchState.class)).containsExactly("WAITING", "SEARCHING", "OFFERED", "ASSIGNED");
+        // DISPATCH_RETRY_SCHEDULED.reason (CONTEXT §3) and the dispatch:jobs entry reason (CONTEXT §6 / §7)
+        assertThat(names(CandidateSearch.NoOfferReason.class))
+                .containsExactly("NO_RIDER_IN_RADIUS", "ALL_RIDERS_FULL", "UNPINGED_RIDERS_ONLY");
+        assertThat(names(DispatchQueue.Trigger.class))
+                .containsExactly("READY", "RETRY", "OFFER_EXPIRED", "OFFER_DECLINED", "RECONCILE");
         assertThat(names(Role.class)).containsExactlyInAnyOrder("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN");
         assertThat(names(OrderEventType.class)).containsExactlyInAnyOrder(
                 "ORDER_PLACED", "ORDER_CREATE_REPLAYED", "PAYMENT_SUCCEEDED", "PAYMENT_DUPLICATE_IGNORED",
                 "PAYMENT_REJECTED", "STATUS_CHANGED", "DISPATCH_STARTED", "OFFER_CREATED", "OFFER_ACCEPTED",
-                "OFFER_DECLINED", "OFFER_EXPIRED", "OFFER_LATE_ACCEPT_REJECTED", "DISPATCH_RETRY_SCHEDULED",
-                "RIDER_ASSIGNED", "RIDER_RELEASED", "RIDER_WENT_OFFLINE", "ETA_BREACHED");
+                "OFFER_DECLINED", "OFFER_EXPIRED", "OFFER_LATE_ACCEPT_REJECTED", "OFFER_CANCELLED",
+                "DISPATCH_RETRY_SCHEDULED", "RIDER_ASSIGNED", "RIDER_RELEASED", "RIDER_WENT_OFFLINE", "ETA_BREACHED");
     }
 }

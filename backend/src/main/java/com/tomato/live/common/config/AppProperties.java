@@ -2,7 +2,9 @@ package com.tomato.live.common.config;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -178,8 +180,224 @@ public record AppProperties(
         }
     }
 
-    /** Offer time-to-live ({@code OFFER_TTL_SECONDS}) and rider silence before offline ({@code RIDER_OFFLINE_SECONDS}). */
-    public record Dispatch(@DefaultValue("30s") Duration offerTtl, @DefaultValue("60s") Duration riderOffline) {
+    /**
+     * Dispatch (step 5, PRD §3.5). Offer time-to-live ({@code OFFER_TTL_SECONDS}) and rider silence before offline
+     * ({@code RIDER_OFFLINE_SECONDS}), plus the dispatch engine settings.
+     *
+     * @param workers               stream consumers ({@code dispatch:jobs}, group {@code dispatchers}) per instance,
+     *                              each on its own virtual thread ({@code DISPATCH_WORKERS})
+     * @param radiiKm               GEOSEARCH radii around the restaurant, tried in order in every dispatch round
+     *                              (strictly increasing; the last one is the max radius)
+     * @param candidateCount        GEOSEARCH COUNT per radius (over-fetch: ghosts and full riders take slots)
+     * @param maxCandidateCount     when a search is saturated with ineligible riders its COUNT grows up to this
+     * @param maxOfferAttempts      candidates tried (one short offer transaction each) before a round gives up
+     * @param retryDelay            delay of the next round when no offer could be made ({@code dispatch:delayed})
+     * @param retryEventInterval    a {@code DISPATCH_RETRY_SCHEDULED} event with the same reason as the order's
+     *                              previous event is written at most once per this interval (log stays readable)
+     * @param reofferCooldown       a rider who declined / let expire an offer for an order is not offered that order
+     *                              again for this long
+     * @param unpingedFallbackAfter D19(b): a never-pinged rider is offered an order only once it has been READY this
+     *                              long and no pinged rider with capacity is within the max radius
+     * @param expirySweepInterval   delay between expiry sweeps of PENDING offers past {@code expires_at}
+     * @param expiryBatchSize       offers expired per sweep statement
+     * @param delayedPollInterval   delay between moves of due retries from {@code dispatch:delayed} to the stream
+     * @param reconcileInterval     delay between reconciler (outbox) runs
+     * @param reconcileMinAge       a READY order without rider or PENDING offer is re-enqueued by the reconciler once
+     *                              its last dispatch activity ({@code orders.updated_at}) is older than this; must be
+     *                              longer than {@code retryDelay}
+     * @param reconcileBatchSize    orders re-enqueued per reconciler run at most
+     * @param claimMinIdle          stream entries pending this long (consumer died or failed) are claimed
+     *                              (XAUTOCLAIM) by a live consumer
+     * @param claimInterval         how often each consumer looks for such entries
+     * @param readBlock             XREADGROUP BLOCK of a consumer's blocking read; must stay at least
+     *                              {@link #MIN_READ_TIMEOUT_MARGIN} below {@code consumerCommandTimeout}
+     * @param streamMaxLen          approximate MAXLEN of {@code dispatch:jobs} (handled entries are deleted on ack)
+     * @param workerShutdownTimeout on shutdown, how long to wait for the dispatch workers to finish
+     * @param consumerCommandTimeout command timeout of the stream consumers' OWN Lettuce connection factory (only
+     *                              their blocking XREADGROUP uses it; everything else keeps the shared
+     *                              {@code spring.data.redis.timeout} and the circuit breaker). A read whose reply
+     *                              arrives after this timeout would leave the delivered entry in the consumer's
+     *                              PEL until XAUTOCLAIM, so it must clearly exceed {@code readBlock}
+     * @param maxDeliveries         a job delivered this many times without being handled (poison: it fails every
+     *                              time) is acknowledged and deleted on its next claim ({@code jobs_dead_lettered});
+     *                              the reconciler re-enqueues the order later if it is still waiting
+     * @param claimBatchSize        XAUTOCLAIM COUNT per claim call
+     * @param breakerOpenWait       a consumer's pause before it looks again while the Redis breaker is not CLOSED
+     * @param consumerBackoffInitial first pause of a consumer after a failed poll (doubles per failure) ...
+     * @param consumerBackoffMax    ... up to this
+     * @param maxBatchesPerTick     expiry batches (of {@code expiryBatchSize}) and rider-orders repair pages (of
+     *                              {@code reconcileBatchSize} riders) handled per tick before yielding
+     * @param minRetryDelay         shortest delay of a retry scheduled for the D19(b) fallback moment
+     * @param riderOrdersRepairInterval delay between repairs of the {@code rider:{id}:orders} sets from Postgres
+     * @param consumerPrefix        consumer-name prefix of this instance in the {@code dispatchers} group (names are
+     *                              {@code <prefix>-<index>}); blank = the host name. Two instances on one host that
+     *                              share a Redis must set different prefixes ({@code DISPATCH_CONSUMER_PREFIX})
+     */
+    public record Dispatch(@DefaultValue("30s") Duration offerTtl,
+                           @DefaultValue("60s") Duration riderOffline,
+                           @DefaultValue("8") int workers,
+                           @DefaultValue({"3", "5", "8"}) List<Double> radiiKm,
+                           @DefaultValue("50") int candidateCount,
+                           @DefaultValue("400") int maxCandidateCount,
+                           @DefaultValue("10") int maxOfferAttempts,
+                           @DefaultValue("5s") Duration retryDelay,
+                           @DefaultValue("60s") Duration retryEventInterval,
+                           @DefaultValue("2m") Duration reofferCooldown,
+                           @DefaultValue("15s") Duration unpingedFallbackAfter,
+                           @DefaultValue("1s") Duration expirySweepInterval,
+                           @DefaultValue("200") int expiryBatchSize,
+                           @DefaultValue("1s") Duration delayedPollInterval,
+                           @DefaultValue("5s") Duration reconcileInterval,
+                           @DefaultValue("10s") Duration reconcileMinAge,
+                           @DefaultValue("200") int reconcileBatchSize,
+                           @DefaultValue("30s") Duration claimMinIdle,
+                           @DefaultValue("5s") Duration claimInterval,
+                           @DefaultValue("200ms") Duration readBlock,
+                           @DefaultValue("100000") long streamMaxLen,
+                           @DefaultValue("5s") Duration workerShutdownTimeout,
+                           @DefaultValue("2s") Duration consumerCommandTimeout,
+                           @DefaultValue("5") int maxDeliveries,
+                           @DefaultValue("50") int claimBatchSize,
+                           @DefaultValue("500ms") Duration breakerOpenWait,
+                           @DefaultValue("100ms") Duration consumerBackoffInitial,
+                           @DefaultValue("2s") Duration consumerBackoffMax,
+                           @DefaultValue("20") int maxBatchesPerTick,
+                           @DefaultValue("100ms") Duration minRetryDelay,
+                           @DefaultValue("60s") Duration riderOrdersRepairInterval,
+                           @DefaultValue("") String consumerPrefix) {
+
+        public static final int MAX_WORKERS = 64;
+        public static final int MAX_BATCH = 5_000;
+        public static final double MAX_RADIUS_KM = 50;
+        /** {@code consumerCommandTimeout} must exceed {@code readBlock} by at least this much (late replies). */
+        public static final Duration MIN_READ_TIMEOUT_MARGIN = Duration.ofMillis(500);
+        public static final int MAX_DELIVERIES_LIMIT = 100;
+        private static final Pattern CONSUMER_PREFIX = Pattern.compile(
+                "[A-Za-z0-9._-]{0,64}");
+
+        public Dispatch {
+            offerTtl = orDefault(offerTtl, Duration.ofSeconds(30));
+            riderOffline = orDefault(riderOffline, Duration.ofSeconds(60));
+            radiiKm = radiiKm == null || radiiKm.isEmpty() ? List.of(3.0, 5.0, 8.0) : List.copyOf(radiiKm);
+            retryDelay = orDefault(retryDelay, Duration.ofSeconds(5));
+            retryEventInterval = orDefault(retryEventInterval, Duration.ofSeconds(60));
+            reofferCooldown = orDefault(reofferCooldown, Duration.ofMinutes(2));
+            unpingedFallbackAfter = orDefault(unpingedFallbackAfter, Duration.ofSeconds(15));
+            expirySweepInterval = orDefault(expirySweepInterval, Duration.ofSeconds(1));
+            delayedPollInterval = orDefault(delayedPollInterval, Duration.ofSeconds(1));
+            reconcileInterval = orDefault(reconcileInterval, Duration.ofSeconds(5));
+            reconcileMinAge = orDefault(reconcileMinAge, Duration.ofSeconds(10));
+            claimMinIdle = orDefault(claimMinIdle, Duration.ofSeconds(30));
+            claimInterval = orDefault(claimInterval, Duration.ofSeconds(5));
+            readBlock = orDefault(readBlock, Duration.ofMillis(200));
+            workerShutdownTimeout = orDefault(workerShutdownTimeout, Duration.ofSeconds(5));
+            consumerCommandTimeout = orDefault(consumerCommandTimeout, Duration.ofSeconds(2));
+            breakerOpenWait = orDefault(breakerOpenWait, Duration.ofMillis(500));
+            consumerBackoffInitial = orDefault(consumerBackoffInitial, Duration.ofMillis(100));
+            consumerBackoffMax = orDefault(consumerBackoffMax, Duration.ofSeconds(2));
+            minRetryDelay = orDefault(minRetryDelay, Duration.ofMillis(100));
+            riderOrdersRepairInterval = orDefault(riderOrdersRepairInterval, Duration.ofSeconds(60));
+            consumerPrefix = consumerPrefix == null ? "" : consumerPrefix.strip();
+
+            positive(offerTtl, "app.dispatch.offer-ttl (OFFER_TTL_SECONDS)");
+            positive(riderOffline, "app.dispatch.rider-offline (RIDER_OFFLINE_SECONDS)");
+            if (workers < 1 || workers > MAX_WORKERS) {
+                throw new IllegalArgumentException("app.dispatch.workers (DISPATCH_WORKERS) must be in 1.." + MAX_WORKERS);
+            }
+            double previous = 0;
+            for (Double r : radiiKm) {
+                if (r == null || !(r > previous) || r > MAX_RADIUS_KM) {
+                    throw new IllegalArgumentException("app.dispatch.radii-km must be strictly increasing, positive "
+                            + "and at most " + MAX_RADIUS_KM + " km");
+                }
+                previous = r;
+            }
+            if (maxCandidateCount < 1 || maxCandidateCount > MAX_BATCH) {
+                throw new IllegalArgumentException("app.dispatch.max-candidate-count must be in 1.." + MAX_BATCH);
+            }
+            if (candidateCount < 1 || candidateCount > maxCandidateCount) {
+                throw new IllegalArgumentException("app.dispatch.candidate-count must be in 1..max-candidate-count");
+            }
+            if (maxOfferAttempts < 1) {
+                throw new IllegalArgumentException("app.dispatch.max-offer-attempts must be at least 1");
+            }
+            positive(retryDelay, "app.dispatch.retry-delay");
+            positive(retryEventInterval, "app.dispatch.retry-event-interval");
+            notNegative(reofferCooldown, "app.dispatch.reoffer-cooldown");
+            notNegative(unpingedFallbackAfter, "app.dispatch.unpinged-fallback-after");
+            positive(expirySweepInterval, "app.dispatch.expiry-sweep-interval");
+            positive(delayedPollInterval, "app.dispatch.delayed-poll-interval");
+            positive(reconcileInterval, "app.dispatch.reconcile-interval");
+            if (reconcileMinAge.compareTo(retryDelay) <= 0) {
+                throw new IllegalArgumentException("app.dispatch.reconcile-min-age must be longer than retry-delay "
+                        + "(an order waiting for its retry must not be re-enqueued by the reconciler)");
+            }
+            positive(claimMinIdle, "app.dispatch.claim-min-idle");
+            positive(claimInterval, "app.dispatch.claim-interval");
+            if (readBlock.isNegative() || readBlock.isZero() || readBlock.compareTo(Duration.ofSeconds(10)) > 0) {
+                throw new IllegalArgumentException("app.dispatch.read-block must be in (0, 10s]");
+            }
+            if (consumerCommandTimeout.compareTo(readBlock.plus(MIN_READ_TIMEOUT_MARGIN)) < 0) {
+                throw new IllegalArgumentException("app.dispatch.consumer-command-timeout (" + consumerCommandTimeout
+                        + ") must exceed app.dispatch.read-block (" + readBlock + ") by at least "
+                        + MIN_READ_TIMEOUT_MARGIN.toMillis() + " ms (a late XREADGROUP reply strands the entry)");
+            }
+            if (maxDeliveries < 1 || maxDeliveries > MAX_DELIVERIES_LIMIT) {
+                throw new IllegalArgumentException("app.dispatch.max-deliveries must be in 1.." + MAX_DELIVERIES_LIMIT);
+            }
+            if (claimBatchSize < 1 || claimBatchSize > 1_000) {
+                throw new IllegalArgumentException("app.dispatch.claim-batch-size must be in 1..1000");
+            }
+            positive(breakerOpenWait, "app.dispatch.breaker-open-wait");
+            positive(consumerBackoffInitial, "app.dispatch.consumer-backoff-initial");
+            if (consumerBackoffMax.compareTo(consumerBackoffInitial) < 0) {
+                throw new IllegalArgumentException(
+                        "app.dispatch.consumer-backoff-max must be >= app.dispatch.consumer-backoff-initial");
+            }
+            if (maxBatchesPerTick < 1 || maxBatchesPerTick > 1_000) {
+                throw new IllegalArgumentException("app.dispatch.max-batches-per-tick must be in 1..1000");
+            }
+            positive(minRetryDelay, "app.dispatch.min-retry-delay");
+            if (minRetryDelay.compareTo(retryDelay) > 0) {
+                throw new IllegalArgumentException("app.dispatch.min-retry-delay must not exceed retry-delay");
+            }
+            positive(riderOrdersRepairInterval, "app.dispatch.rider-orders-repair-interval");
+            if (!CONSUMER_PREFIX.matcher(consumerPrefix).matches()) {
+                throw new IllegalArgumentException("app.dispatch.consumer-prefix (DISPATCH_CONSUMER_PREFIX) may only "
+                        + "contain letters, digits, '.', '_' and '-' (at most 64)");
+            }
+            for (int batch : new int[] {expiryBatchSize, reconcileBatchSize}) {
+                if (batch < 1 || batch > MAX_BATCH) {
+                    throw new IllegalArgumentException(
+                            "app.dispatch.expiry-batch-size / reconcile-batch-size must be in 1.." + MAX_BATCH);
+                }
+            }
+            if (streamMaxLen < 1_000) {
+                throw new IllegalArgumentException("app.dispatch.stream-max-len must be at least 1000");
+            }
+            positive(workerShutdownTimeout, "app.dispatch.worker-shutdown-timeout");
+        }
+
+        /** The widest search radius (the last of {@code radii-km}). */
+        public double maxRadiusKm() {
+            return radiiKm.getLast();
+        }
+
+        private static Duration orDefault(Duration value, Duration fallback) {
+            return value == null ? fallback : value;
+        }
+
+        private static void positive(Duration value, String name) {
+            if (value.isNegative() || value.isZero()) {
+                throw new IllegalArgumentException(name + " must be a positive duration");
+            }
+        }
+
+        private static void notNegative(Duration value, String name) {
+            if (value.isNegative()) {
+                throw new IllegalArgumentException(name + " must not be negative");
+            }
+        }
     }
 
     /**

@@ -48,14 +48,15 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
      * {@code status = :fromStatus} always; {@code payment_status = 'PAID'} when {@code requirePaid}
      * (PLACED → ACCEPTED); a rider assigned when {@code requireRider}; the rider equal to
      * {@code callerId} when {@code requireRiderMatch} (rider callers; admin bypasses).
-     * {@code cancel_reason} is set only when moving to CANCELLED ({@code reason} may be null). Returns the
-     * affected row count (0 or 1).
+     * {@code cancel_reason} is set only when moving to CANCELLED ({@code reason} may be null); {@code ready_at}
+     * (dispatch's "READY since", DB clock) only when moving to READY. Returns the affected row count (0 or 1).
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
             UPDATE orders
                SET status = :toStatus,
                    cancel_reason = CASE WHEN :toStatus = 'CANCELLED' THEN :reason ELSE cancel_reason END,
+                   ready_at = CASE WHEN :toStatus = 'READY' THEN statement_timestamp() ELSE ready_at END,
                    updated_at = statement_timestamp()
              WHERE id = :orderId
                AND status = :fromStatus
@@ -65,6 +66,111 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             """, nativeQuery = true)
     int transition(UUID orderId, String fromStatus, String toStatus, String reason, boolean requirePaid,
                    boolean requireRider, boolean requireRiderMatch, UUID callerId);
+
+    // ------------------------------------------------------------------ dispatch (step 5)
+
+    /** What a dispatch round needs to know about an order before it searches (no lock). */
+    interface DispatchContext {
+        String getStatus();
+
+        UUID getRiderId();
+
+        double getPickupLat();
+
+        double getPickupLng();
+
+        /** How long the order has been READY, DB clock ({@code ready_at}, or {@code updated_at} if unknown). */
+        long getReadyForMs();
+
+        boolean getHasPendingOffer();
+    }
+
+    /**
+     * Unlocked read for the start of a dispatch round: status, rider, restaurant position, "READY since" on the DB
+     * clock and whether a PENDING offer exists. Everything is re-checked under the order lock before a write.
+     */
+    @Query(value = """
+            SELECT o.status AS "status", o.rider_id AS "riderId", r.lat AS "pickupLat", r.lng AS "pickupLng",
+                   CAST(EXTRACT(EPOCH FROM (statement_timestamp() - COALESCE(o.ready_at, o.updated_at))) * 1000
+                        AS bigint) AS "readyForMs",
+                   EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'PENDING')
+                        AS "hasPendingOffer"
+              FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+             WHERE o.id = :orderId
+            """, nativeQuery = true)
+    Optional<DispatchContext> findDispatchContext(UUID orderId);
+
+    /** The contended columns of a locked order row. */
+    interface LockedOrder {
+        String getStatus();
+
+        UUID getRiderId();
+    }
+
+    /**
+     * Locks the order row ({@code FOR NO KEY UPDATE}, CONTEXT.md §5 / D9): the first lock of every dispatch write
+     * (offer, accept, decline, retry), so the lock order is always order → offer → rider. Re-locking a row this
+     * transaction already updated is a no-op that returns the current values.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Query(value = """
+            SELECT status AS "status", rider_id AS "riderId" FROM orders WHERE id = :orderId FOR NO KEY UPDATE
+            """, nativeQuery = true)
+    Optional<LockedOrder> lockForDispatch(UUID orderId);
+
+    /**
+     * One more dispatch round (offer made or retry scheduled) for a READY, unassigned order; also marks the latest
+     * dispatch activity ({@code updated_at}, read by the reconciler). Returns the new attempt number, or nothing when
+     * the order is no longer READY and unassigned.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Query(value = """
+            UPDATE orders SET dispatch_attempt = dispatch_attempt + 1, updated_at = statement_timestamp()
+             WHERE id = :orderId AND status = 'READY' AND rider_id IS NULL
+            RETURNING dispatch_attempt
+            """, nativeQuery = true)
+    List<Integer> bumpDispatchAttempt(UUID orderId);
+
+    /** Accept: the order gets its rider. 0 rows = the order is gone (cancelled) or already has a rider. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+            UPDATE orders SET rider_id = :riderId, assigned_at = statement_timestamp(), updated_at = statement_timestamp()
+             WHERE id = :orderId AND rider_id IS NULL AND status = 'READY'
+            """, nativeQuery = true)
+    int assignRider(UUID orderId, UUID riderId);
+
+    /**
+     * Reconciler (outbox): READY orders without a rider and without a PENDING offer whose last dispatch activity is
+     * older than {@code minAgeMs} (DB clock), oldest first. {@code ready_at IS NOT NULL}: only orders that became
+     * READY through the state machine (which always enqueues a job) can have lost one. Uses
+     * {@code orders_dispatch_backlog_idx}.
+     */
+    @Query(value = """
+            SELECT o.id FROM orders o
+             WHERE o.status = 'READY' AND o.rider_id IS NULL AND o.ready_at IS NOT NULL
+               AND o.updated_at < statement_timestamp() - CAST(:minAgeMs AS bigint) * interval '1 millisecond'
+               AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'PENDING')
+             ORDER BY o.updated_at
+             LIMIT :limit
+            """, nativeQuery = true)
+    List<UUID> findDispatchBacklog(long minAgeMs, int limit);
+
+    /** An order a rider holds right now (READY or PICKED_UP with {@code rider_id} set). */
+    interface HeldOrder {
+        UUID getOrderId();
+
+        UUID getRiderId();
+    }
+
+    /**
+     * The orders the given riders hold right now: READY / PICKED_UP with {@code rider_id} = one of them. What
+     * {@code rider:{id}:orders} must contain (the repair compares the two). Uses {@code orders_rider_idx}.
+     */
+    @Query(value = """
+            SELECT id AS "orderId", rider_id AS "riderId" FROM orders
+             WHERE rider_id = ANY(CAST(:riderIds AS uuid[])) AND status IN ('READY', 'PICKED_UP')
+            """, nativeQuery = true)
+    List<HeldOrder> findHeldByRiders(String riderIds);
 
     /** The payment-relevant columns of an order (aliases are quoted so they map to the getters). */
     interface PaymentView {

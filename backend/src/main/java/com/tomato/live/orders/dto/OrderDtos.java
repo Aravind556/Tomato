@@ -94,13 +94,14 @@ public final class OrderDtos {
             Instant updatedAt,
             List<TimelineEntry> timeline) {
 
-        public static OrderView of(Order o, List<OrderEvent> events) {
+        /** {@code liveOffer}: the order has a PENDING, unexpired offer ({@code dispatch.state = OFFERED}). */
+        public static OrderView of(Order o, List<OrderEvent> events, boolean liveOffer) {
             return new OrderView(o.getId(), o.getStatus(), o.getTotal(), o.getPaymentStatus(), o.getCustomerId(),
                     o.getRestaurantId(), o.getRiderId(),
                     o.getItems() == null ? List.of() : o.getItems().stream().map(ItemView::of).toList(),
                     o.getSubtotal(), o.getDeliveryFee(), o.getSurgeMultiplier(),
                     new DropoffView(o.getDropoffLat(), o.getDropoffLng(), o.getDropoffAddress()),
-                    o.getPromisedAt(), null, DispatchView.of(o), o.getCancelReason(), o.getCreatedAt(),
+                    o.getPromisedAt(), null, DispatchView.of(o, liveOffer), o.getCancelReason(), o.getCreatedAt(),
                     o.getUpdatedAt(), events.stream().map(TimelineEntry::of).toList());
         }
     }
@@ -126,8 +127,8 @@ public final class OrderDtos {
     /** {@code state} is a CONTEXT.md §3 DispatchState word; {@code attempt} is {@code orders.dispatch_attempt}. */
     public record DispatchView(DispatchState state, int attempt) {
 
-        static DispatchView of(Order o) {
-            DispatchState state = DispatchState.of(o.getStatus(), o.getRiderId());
+        static DispatchView of(Order o, boolean liveOffer) {
+            DispatchState state = DispatchState.of(o.getStatus(), o.getRiderId(), liveOffer);
             return state == null ? null : new DispatchView(state, o.getDispatchAttempt());
         }
     }

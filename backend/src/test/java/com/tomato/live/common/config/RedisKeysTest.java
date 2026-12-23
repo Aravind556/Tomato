@@ -33,9 +33,15 @@ class RedisKeysTest {
         assertThat(keys).as("key constants found by reflection").isNotEmpty();
         UUID id = UUID.randomUUID();
         keys.addAll(List.of(RedisKeys.rider(id), RedisKeys.riderOrders(id), RedisKeys.orderChannel(id),
-                RedisKeys.orderTrail(id), RedisKeys.rateLimit(id.toString(), 42)));
+                RedisKeys.orderTrail(id), RedisKeys.rateLimit(id.toString(), 42), RedisKeys.dispatchEnqueued(id)));
 
         assertThat(keys).allSatisfy(k -> assertThat(RedisKeys.isOwned(k)).as(k).isTrue());
+    }
+
+    @Test
+    void theEnqueuedMarkerPrefixMatchesItsBuilder() {
+        UUID id = UUID.randomUUID();
+        assertThat(RedisKeys.dispatchEnqueued(id)).isEqualTo(RedisKeys.DISPATCH_ENQUEUED_PREFIX + id);
     }
 
     @Test

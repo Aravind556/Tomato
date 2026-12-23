@@ -8,6 +8,7 @@ import com.tomato.live.common.error.ApiException;
 import com.tomato.live.common.error.ErrorCode;
 import com.tomato.live.common.security.AuthUser;
 import com.tomato.live.common.security.Role;
+import com.tomato.live.common.web.ApiHeaders;
 import com.tomato.live.orders.dto.OrderDtos.CreateOrderRequest;
 import com.tomato.live.orders.dto.OrderDtos.OrderView;
 import com.tomato.live.orders.dto.OrderDtos.StatusChangeRequest;
@@ -87,7 +88,7 @@ class OrderControllerRetryTest {
         assertThat(res.getStatusCode().value()).isEqualTo(201);
         assertThat(res.getBody()).isSameAs(view);
         assertThat(res.getHeaders().getFirst(HttpHeaders.LOCATION)).endsWith("/api/orders/" + orderId);
-        assertThat(res.getHeaders().containsHeader(OrderController.IDEMPOTENT_REPLAYED)).isFalse();
+        assertThat(res.getHeaders().containsHeader(ApiHeaders.IDEMPOTENT_REPLAYED)).isFalse();
         // three fresh calls of the @Transactional method, each with exactly the caller's input
         assertThat(service.calls).hasValue(3);
         assertThat(service.createArgs).hasSize(3).allSatisfy(args -> {
@@ -105,7 +106,7 @@ class OrderControllerRetryTest {
         ResponseEntity<OrderView> res = controller.create(customer, "key-1", body);
 
         assertThat(res.getStatusCode().value()).isEqualTo(200);
-        assertThat(res.getHeaders().getFirst(OrderController.IDEMPOTENT_REPLAYED)).isEqualTo("true");
+        assertThat(res.getHeaders().getFirst(ApiHeaders.IDEMPOTENT_REPLAYED)).isEqualTo("true");
         assertThat(res.getHeaders().containsHeader(HttpHeaders.LOCATION)).isFalse();
         assertThat(res.getBody()).isSameAs(view);
         assertThat(service.calls).hasValue(2);
@@ -228,7 +229,7 @@ class OrderControllerRetryTest {
         private final List<Object> steps = new ArrayList<>();
 
         ScriptedOrderService() {
-            super(null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null);
         }
 
         void script(Object... next) {

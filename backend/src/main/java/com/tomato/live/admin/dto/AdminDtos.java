@@ -43,6 +43,25 @@ public final class AdminDtos {
                                        long sweptOffline, long riderWentOfflineEvents, long reconcileFixes) {
     }
 
-    public record MetricsResponse(DbPool dbPool, RedisBreakerMetrics redisBreaker, RiderPresenceMetrics riderPresence) {
+    /**
+     * Dispatch (step 5), this instance. Queue sizes ({@code queue_length} = jobs in {@code dispatch:jobs} not yet
+     * acknowledged, {@code pending_entries} = delivered but not acknowledged, {@code delayed} = retries waiting in
+     * {@code dispatch:delayed}) are sampled by the delayed-retry poller every second ({@code queue_sampled_at}); null
+     * before the first sample or when this instance runs no workers. Counters: jobs handled (of which obsolete), job
+     * failures (left unacknowledged), jobs claimed from idle consumers, offers made / accepted / declined / expired /
+     * cancelled, late accepts rejected, offers made to never-pinged riders (D19 fallback), retries scheduled and moved,
+     * jobs re-enqueued by the reconciler, poison jobs dead-lettered after max-deliveries, and {@code rider:{id}:orders}
+     * members fixed by the periodic repair (added + removed).
+     */
+    public record DispatchMetrics(Long queueLength, Long pendingEntries, Long delayed, Instant queueSampledAt,
+                                  long jobsHandled, long jobsObsolete, long jobFailures, long jobsClaimed,
+                                  long offersMade, long offersAccepted, long offersDeclined, long offersExpired,
+                                  long offersCancelled, long lateAcceptsRejected, long unpingedFallbackOffers,
+                                  long retriesScheduled, long retriesMoved, long reconciledJobs,
+                                  long jobsDeadLettered, long riderOrdersRepaired) {
+    }
+
+    public record MetricsResponse(DbPool dbPool, RedisBreakerMetrics redisBreaker, RiderPresenceMetrics riderPresence,
+                                  DispatchMetrics dispatch) {
     }
 }

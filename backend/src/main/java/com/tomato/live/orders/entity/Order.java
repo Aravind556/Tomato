@@ -76,6 +76,9 @@ public class Order {
 
     private Instant promisedAt;
 
+    /** When the order became READY (DB clock, set by the transition); null before. Dispatch's "READY since". */
+    private Instant readyAt;
+
     private Instant assignedAt;
 
     @Column(insertable = false, updatable = false)
@@ -161,6 +164,10 @@ public class Order {
 
     public Instant getPromisedAt() {
         return promisedAt;
+    }
+
+    public Instant getReadyAt() {
+        return readyAt;
     }
 
     public Instant getAssignedAt() {

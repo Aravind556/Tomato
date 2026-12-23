@@ -17,12 +17,23 @@ class DispatchStateTest {
     @Test
     void derivedFromStatusAndRider() {
         UUID rider = UUID.randomUUID();
-        assertThat(DispatchState.of(OrderStatus.PLACED, null)).isEqualTo(DispatchState.WAITING);
-        assertThat(DispatchState.of(OrderStatus.ACCEPTED, null)).isEqualTo(DispatchState.WAITING);
-        assertThat(DispatchState.of(OrderStatus.READY, null)).isEqualTo(DispatchState.SEARCHING);
-        assertThat(DispatchState.of(OrderStatus.READY, rider)).isEqualTo(DispatchState.ASSIGNED);
-        assertThat(DispatchState.of(OrderStatus.PICKED_UP, rider)).isNull();
-        assertThat(DispatchState.of(OrderStatus.DELIVERED, rider)).isNull();
-        assertThat(DispatchState.of(OrderStatus.CANCELLED, null)).isNull();
+        assertThat(DispatchState.of(OrderStatus.PLACED, null, false)).isEqualTo(DispatchState.WAITING);
+        assertThat(DispatchState.of(OrderStatus.ACCEPTED, null, false)).isEqualTo(DispatchState.WAITING);
+        assertThat(DispatchState.of(OrderStatus.READY, null, false)).isEqualTo(DispatchState.SEARCHING);
+        assertThat(DispatchState.of(OrderStatus.READY, rider, false)).isEqualTo(DispatchState.ASSIGNED);
+        assertThat(DispatchState.of(OrderStatus.PICKED_UP, rider, false)).isNull();
+        assertThat(DispatchState.of(OrderStatus.DELIVERED, rider, false)).isNull();
+        assertThat(DispatchState.of(OrderStatus.CANCELLED, null, false)).isNull();
+    }
+
+    @Test
+    void offeredOnlyWhenReadyUnassignedWithALiveOffer() {
+        UUID rider = UUID.randomUUID();
+        assertThat(DispatchState.of(OrderStatus.READY, null, true)).isEqualTo(DispatchState.OFFERED);
+        assertThat(DispatchState.of(OrderStatus.READY, null, false)).isEqualTo(DispatchState.SEARCHING);
+        assertThat(DispatchState.of(OrderStatus.READY, rider, true)).isEqualTo(DispatchState.ASSIGNED);
+        assertThat(DispatchState.of(OrderStatus.ACCEPTED, null, true)).isEqualTo(DispatchState.WAITING);
+        assertThat(DispatchState.of(OrderStatus.PICKED_UP, rider, true)).isNull();
+        assertThat(DispatchState.of(OrderStatus.CANCELLED, null, true)).isNull();
     }
 }

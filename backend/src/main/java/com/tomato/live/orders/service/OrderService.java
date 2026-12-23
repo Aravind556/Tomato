@@ -6,6 +6,9 @@ import com.tomato.live.common.error.ErrorCode;
 import com.tomato.live.common.geo.Geo;
 import com.tomato.live.common.security.AuthUser;
 import com.tomato.live.common.security.Role;
+import com.tomato.live.dispatch.repository.OfferRepository;
+import com.tomato.live.dispatch.service.DispatchLifecycle;
+import com.tomato.live.events.entity.OrderEvent;
 import com.tomato.live.events.entity.OrderEventType;
 import com.tomato.live.events.repository.OrderEventRepository;
 import com.tomato.live.events.service.OrderEventLog;
@@ -18,9 +21,11 @@ import com.tomato.live.orders.repository.OrderRepository;
 import com.tomato.live.orders.service.OrderPricing.Quote;
 import com.tomato.live.restaurants.entity.Restaurant;
 import com.tomato.live.restaurants.repository.RestaurantRepository;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
@@ -44,6 +49,10 @@ public class OrderService {
     static final int MAX_IDEMPOTENCY_KEY_LENGTH = 255;
     /** Re-tries of read → check → conditional UPDATE when the row changed in between but the move is still legal. */
     static final int MAX_TRANSITION_ATTEMPTS = 3;
+    /** Offer events that name a rider ({@code payload.rider_id}); shown only to admins unless about the order's rider. */
+    static final Set<OrderEventType> RIDER_OFFER_EVENTS = EnumSet.of(OrderEventType.OFFER_CREATED,
+            OrderEventType.OFFER_ACCEPTED, OrderEventType.OFFER_DECLINED, OrderEventType.OFFER_EXPIRED,
+            OrderEventType.OFFER_LATE_ACCEPT_REJECTED, OrderEventType.OFFER_CANCELLED);
 
     private final OrderRepository orders;
     private final OrderEventRepository events;
@@ -51,15 +60,20 @@ public class OrderService {
     private final UserRepository users;
     private final OrderEventLog eventLog;
     private final ApplicationEventPublisher publisher;
+    private final OfferRepository offers;
+    private final DispatchLifecycle dispatch;
 
     public OrderService(OrderRepository orders, OrderEventRepository events, RestaurantRepository restaurants,
-                        UserRepository users, OrderEventLog eventLog, ApplicationEventPublisher publisher) {
+                        UserRepository users, OrderEventLog eventLog, ApplicationEventPublisher publisher,
+                        OfferRepository offers, DispatchLifecycle dispatch) {
         this.orders = orders;
         this.events = events;
         this.restaurants = restaurants;
         this.users = users;
         this.eventLog = eventLog;
         this.publisher = publisher;
+        this.offers = offers;
+        this.dispatch = dispatch;
     }
 
     /** {@code replayed} = the key was already used with the same body; the order is the original one. */
@@ -128,7 +142,7 @@ public class OrderService {
             eventLog.append(orderId, OrderEventType.ORDER_PLACED, null, OrderStatus.PLACED, payload, caller);
             log.info("event=order_created order_id={} customer_id={} restaurant_id={} total={} distance_m={}",
                     orderId, caller.id(), restaurant.getId(), quote.total(), quote.distanceM());
-            return new CreateResult(view(orderId), false);
+            return new CreateResult(view(caller, orderId), false);
         }
 
         // Key already used by this customer. The conflicting row is committed (ON CONFLICT waited for it),
@@ -146,7 +160,7 @@ public class OrderService {
         payload.put("status", existing.getStatus());
         eventLog.append(existing.getId(), OrderEventType.ORDER_CREATE_REPLAYED, payload, caller);
         log.info("event=order_create_replayed order_id={} customer_id={}", existing.getId(), caller.id());
-        return new CreateResult(view(existing.getId()), true);
+        return new CreateResult(view(caller, existing.getId()), true);
     }
 
     // ------------------------------------------------------------------ read
@@ -157,7 +171,7 @@ public class OrderService {
         if (!OrderTransitions.involved(caller, order.getCustomerId(), order.getRestaurantId(), order.getRiderId())) {
             throw new ApiException(ErrorCode.FORBIDDEN, "Not your order", Map.of("order_id", orderId));
         }
-        return OrderView.of(order, events.findByOrderIdOrderBySeqAsc(orderId));
+        return OrderView.of(order, visibleTimeline(caller, order), offered(order));
     }
 
     // ------------------------------------------------------------------ state machine
@@ -194,10 +208,12 @@ public class OrderService {
                     payload.put("reason", cleanReason);
                 }
                 eventLog.append(orderId, OrderEventType.STATUS_CHANGED, from, to, payload, caller);
+                // step 5: cancel the PENDING offer / release the rider, same transaction, order row already locked
+                dispatch.afterTransition(orderId, from, to, caller);
                 publisher.publishEvent(new OrderStatusChanged(orderId, from, to));
                 log.info("event=order_status_changed order_id={} from={} to={} actor_id={} actor_role={}",
                         orderId, from, to, caller.id(), caller.role());
-                return view(orderId);
+                return view(caller, orderId);
             }
             log.info("event=order_transition_conflict order_id={} from={} to={} attempt={}", orderId, from, to,
                     attempt);
@@ -225,8 +241,31 @@ public class OrderService {
                         Map.of("order_id", orderId)));
     }
 
-    /** Fresh read of the row and its timeline (DB-filled columns included). */
-    private OrderView view(UUID orderId) {
-        return OrderView.of(load(orderId), events.findByOrderIdOrderBySeqAsc(orderId));
+    /** Fresh read of the row and its timeline as {@code caller} may see it (DB-filled columns included). */
+    private OrderView view(AuthUser caller, UUID orderId) {
+        Order order = load(orderId);
+        return OrderView.of(order, visibleTimeline(caller, order), offered(order));
+    }
+
+    /**
+     * Step 5 (CONTEXT.md §8a): the timeline is filtered by role. Admins see every event. Customers, restaurants and
+     * the assigned rider do not see offers made to OTHER riders (who was offered, declined or let it expire); offer
+     * events about the order's own rider stay visible.
+     */
+    private List<OrderEvent> visibleTimeline(AuthUser caller, Order order) {
+        List<OrderEvent> all = events.findByOrderIdOrderBySeqAsc(order.getId());
+        if (caller.role() == Role.ADMIN) {
+            return all;
+        }
+        String ownRider = order.getRiderId() == null ? null : order.getRiderId().toString();
+        return all.stream().filter(e -> !RIDER_OFFER_EVENTS.contains(e.getType())
+                || (ownRider != null && e.getPayload() != null
+                    && ownRider.equals(String.valueOf(e.getPayload().get("rider_id"))))).toList();
+    }
+
+    /** {@code dispatch.state = OFFERED}: READY, no rider, and a live (PENDING, unexpired) offer. */
+    private boolean offered(Order order) {
+        return order.getStatus() == OrderStatus.READY && order.getRiderId() == null
+                && offers.existsLivePendingForOrder(order.getId());
     }
 }

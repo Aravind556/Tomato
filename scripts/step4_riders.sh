@@ -138,10 +138,10 @@ check "negative speed" "$R" '[.error.details.fields[].field]|index("speed")!=nul
 R=$(call 400 POST "/api/riders/$R1_ID/location" "$R1" '{"lng":0}')
 check "missing lat" "$R" '[.error.details.fields[].field]|index("lat")!=null'
 
-say "admin metrics: db_pool, redis_breaker, rider_presence"
+say "admin metrics: db_pool, redis_breaker, rider_presence (+ dispatch since step 5)"
 R=$(call 200 GET /api/admin/metrics "$ADMIN")
 jq -c '{redis_breaker, rider_presence}' <<<"$R" >&2
-check "three sections" "$R" 'keys==["db_pool","redis_breaker","rider_presence"]'
+check "four sections" "$R" 'keys==["db_pool","dispatch","redis_breaker","rider_presence"]'
 check "breaker fields, CLOSED" "$R" \
   '(.redis_breaker|keys)==["calls_shed","consecutive_failures","failures","opens","pings_shed","probes","recovery_grace","state"] and .redis_breaker.state=="CLOSED"'
 check "presence counters are integers" "$R" \

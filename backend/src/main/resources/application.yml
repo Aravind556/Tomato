@@ -108,6 +108,41 @@ app:
   dispatch:
     offer-ttl: ${OFFER_TTL_SECONDS:30}s
     rider-offline: ${RIDER_OFFLINE_SECONDS:60}s
+    # Step 5 dispatch engine (PRD §3.5, CONTEXT.md §5). Every value has a code default (AppProperties.Dispatch).
+    enabled: ${DISPATCH_ENABLED:true}  # false: no dispatch workers in this instance (jobs are still enqueued)
+    workers: ${DISPATCH_WORKERS:8}  # dispatch:jobs consumers per instance (virtual threads)
+    radii-km: [3, 5, 8]             # every round searches these radii in order around the restaurant
+    candidate-count: 50             # GEOSEARCH COUNT (over-fetch: ghosts and full riders take slots) ...
+    max-candidate-count: 400        # ... grown up to this when a search is saturated with ineligible riders
+    max-offer-attempts: 10          # candidates tried per round (one short offer transaction each)
+    retry-delay: 5s                 # next round when no offer could be made (dispatch:delayed)
+    retry-event-interval: 60s       # same-reason DISPATCH_RETRY_SCHEDULED events are written at most this often
+    reoffer-cooldown: 2m            # a rider who declined / let expire is not offered the same order again
+    unpinged-fallback-after: 15s    # D19(b): never-pinged riders only after this long READY and no pinged rider
+    expiry-sweep-interval: 1s
+    expiry-batch-size: 200
+    delayed-poll-interval: 1s
+    reconcile-interval: 5s          # outbox: READY orders without rider / PENDING offer are re-enqueued ...
+    reconcile-min-age: 10s          # ... once their last dispatch activity is this old (> retry-delay)
+    reconcile-batch-size: 200
+    claim-min-idle: 30s             # XAUTOCLAIM entries pending this long (dead or failed consumer)
+    claim-interval: 5s
+    claim-batch-size: 50            # XAUTOCLAIM COUNT per claim call
+    max-deliveries: 5               # a claimed job delivered more often is a poison job: ack + delete (dead-lettered)
+    # The consumers' blocking XREADGROUP runs on their OWN Lettuce connection factory with this command timeout;
+    # every other Redis call keeps spring.data.redis.timeout (300 ms) and the circuit breaker (CONTEXT.md §5).
+    consumer-command-timeout: 2s    # must exceed read-block by at least 500 ms (startup fails otherwise)
+    read-block: 200ms               # XREADGROUP BLOCK
+    breaker-open-wait: 500ms        # a consumer's pause while the Redis breaker is not CLOSED
+    consumer-backoff-initial: 100ms # a consumer's pause after a failed poll, doubling ...
+    consumer-backoff-max: 2s        # ... up to this
+    max-batches-per-tick: 20        # expiry batches / rider-orders repair pages per tick before yielding
+    min-retry-delay: 100ms          # shortest retry delay (the D19(b) fallback moment may be very close)
+    rider-orders-repair-interval: 60s # rebuild missing / stale rider:{id}:orders members from Postgres
+    # consumer names in the group are <prefix>-<index>; empty = host name. Distinct per instance on one host.
+    consumer-prefix: ${DISPATCH_CONSUMER_PREFIX:}
+    stream-max-len: 100000
+    worker-shutdown-timeout: 5s
   # Rider pings and presence (step 4, CONTEXT.md D17/D18). Offline window = app.dispatch.rider-offline.
   riders:
     ping-max-speed-mps: ${RIDER_PING_MAX_SPEED_MPS:70}   # a ping with speed above this (m/s) is a 400

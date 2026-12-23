@@ -1,6 +1,7 @@
 package com.tomato.live.orders.controller;
 
 import com.tomato.live.common.db.DbRetry;
+import com.tomato.live.common.web.ApiHeaders;
 import com.tomato.live.common.security.AuthUser;
 import com.tomato.live.orders.dto.OrderDtos.CreateOrderRequest;
 import com.tomato.live.orders.dto.OrderDtos.OrderView;
@@ -29,7 +30,6 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 public class OrderController {
 
     public static final String IDEMPOTENCY_KEY = "Idempotency-Key";
-    public static final String IDEMPOTENT_REPLAYED = "Idempotent-Replayed";
 
     private final OrderService orderService;
     private final DbRetry dbRetry;
@@ -54,7 +54,7 @@ public class OrderController {
         OrderService.CreateResult result = dbRetry.critical("order_create",
                 () -> orderService.create(caller, idempotencyKey, request));
         if (result.replayed()) {
-            return ResponseEntity.ok().header(IDEMPOTENT_REPLAYED, "true").body(result.order());
+            return ResponseEntity.ok().header(ApiHeaders.IDEMPOTENT_REPLAYED, "true").body(result.order());
         }
         URI location = ServletUriComponentsBuilder.fromCurrentRequestUri().path("/{id}")
                 .buildAndExpand(result.order().id()).toUri();

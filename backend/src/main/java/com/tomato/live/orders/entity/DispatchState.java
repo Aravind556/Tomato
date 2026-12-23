@@ -7,11 +7,13 @@ public enum DispatchState {
     WAITING, SEARCHING, OFFERED, ASSIGNED;
 
     /**
-     * Step 2 derivation from the order row alone: WAITING before READY, ASSIGNED when READY with a rider,
-     * SEARCHING when READY without one, null once picked up or terminal. Step 5 adds OFFERED (a live
-     * PENDING offer), which needs the offers table.
+     * WAITING before READY; READY: ASSIGNED with a rider, else OFFERED when the order has a live PENDING offer
+     * ({@code liveOffer}, step 5), else SEARCHING; null once picked up or terminal.
      */
-    public static DispatchState of(OrderStatus status, UUID riderId) {
+    public static DispatchState of(OrderStatus status, UUID riderId, boolean liveOffer) {
+        if (status == OrderStatus.READY && riderId == null && liveOffer) {
+            return OFFERED;
+        }
         return switch (status) {
             case PLACED, ACCEPTED -> WAITING;
             case READY -> riderId != null ? ASSIGNED : SEARCHING;

@@ -752,7 +752,7 @@ class RiderPresenceIT extends RidersITBase {
         ApiResponse res = get("/api/admin/metrics", adminToken());
 
         assertThat(res.status()).as(res.raw()).isEqualTo(200);
-        assertThat(names(res.body())).containsExactlyInAnyOrder("db_pool", "redis_breaker", "rider_presence");
+        assertThat(names(res.body())).containsExactlyInAnyOrder("db_pool", "redis_breaker", "rider_presence", "dispatch");
         JsonNode b = res.body().get("redis_breaker");
         assertThat(names(b)).containsExactlyInAnyOrder("state", "consecutive_failures", "opens", "probes", "failures",
                 "pings_shed", "calls_shed", "recovery_grace");

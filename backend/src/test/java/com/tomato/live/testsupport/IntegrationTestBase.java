@@ -42,11 +42,17 @@ import tools.jackson.databind.json.JsonMapper;
  * The Spring context (and therefore the DB reset on start) is shared between test classes with the
  * same configuration, so tests must not assume empty tables unless they reset themselves.
  * Subclasses may override properties with their own {@code @TestPropertySource}.
+ * <p>
+ * Step 5: the dispatch workers are OFF in this shared context ({@code app.dispatch.enabled=false}; READY orders are
+ * still enqueued, nobody consumes them), so tests of other components never see offers made to their riders or
+ * dispatch events appended to their orders' timelines. Dispatch ITs extend {@code DispatchITBase}, which turns them
+ * on in its own context and closes that context after each class.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
         "app.eval.enabled=true",
-        "app.db.reset-on-start=true"
+        "app.db.reset-on-start=true",
+        "app.dispatch.enabled=false"
 })
 public abstract class IntegrationTestBase {
 

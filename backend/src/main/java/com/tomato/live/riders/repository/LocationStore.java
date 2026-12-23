@@ -111,6 +111,9 @@ public class LocationStore {
     // sweep.lua reads rider:{id} for ids it only learns inside the script
     private final String riderHashPrefix;
 
+    /** Hash field of {@code rider:{id}} written only by real pings: its presence means "has pinged" (D19). */
+    static final String PINGED_FIELD = "ts";
+
     /** Extra life of a seeded rider hash beyond the latest moment the sweep can take it (it must not expire first). */
     static final Duration SEED_HASH_TTL_MARGIN = Duration.ofMinutes(1);
 
@@ -202,6 +205,84 @@ public class LocationStore {
             if (id != null) {
                 out.add(new Nearby(id, r.getDistance().in(Metrics.KILOMETERS).getValue() * 1000.0));
             }
+        }
+        return out;
+    }
+
+    /**
+     * D19(b): which of {@code riderIds} have really pinged ({@code ts} present in {@code rider:{id}}; only ping.lua
+     * writes it, the eval seed does not). One pipelined round trip of HEXISTS.
+     */
+    public Set<UUID> pinged(List<UUID> riderIds) {
+        Set<UUID> pinged = new HashSet<>();
+        if (riderIds.isEmpty()) {
+            return pinged;
+        }
+        byte[] field = PINGED_FIELD.getBytes(StandardCharsets.UTF_8);
+        List<Object> flags = breaker.call("rider_pinged", () -> redis.executePipelined((RedisCallback<Object>) c -> {
+            for (UUID id : riderIds) {
+                c.hashCommands().hExists(RedisKeys.rider(id).getBytes(StandardCharsets.UTF_8), field);
+            }
+            return null;
+        }));
+        for (int i = 0; i < riderIds.size(); i++) {
+            if (Boolean.TRUE.equals(flags.get(i))) {
+                pinged.add(riderIds.get(i));
+            }
+        }
+        return pinged;
+    }
+
+    /** SADD {@code rider:{id}:orders} (the rider accepted the order; read by pings and the offline sweep). */
+    public void addActiveOrder(UUID riderId, UUID orderId) {
+        breaker.run("rider_orders_add",
+                () -> redis.opsForSet().add(RedisKeys.riderOrders(riderId), orderId.toString()));
+    }
+
+    /** SREM {@code rider:{id}:orders} (delivered, or cancelled after assignment). */
+    public void removeActiveOrder(UUID riderId, UUID orderId) {
+        breaker.run("rider_orders_remove",
+                () -> redis.opsForSet().remove(RedisKeys.riderOrders(riderId), orderId.toString()));
+    }
+
+    /** What one {@link #repairActiveOrders} call changed. */
+    public record OrdersRepair(long added, long removed) {
+    }
+
+    /**
+     * Repair of {@code rider:{id}:orders} (dispatch maintenance): SADD the missing and SREM the stale members, all in
+     * ONE pipelined round trip. Returns how many members really changed (SADD / SREM replies), so a member another
+     * writer fixed meanwhile is not counted.
+     */
+    public OrdersRepair repairActiveOrders(Map<UUID, List<UUID>> missing, Map<UUID, List<UUID>> stale) {
+        if (missing.isEmpty() && stale.isEmpty()) {
+            return new OrdersRepair(0, 0);
+        }
+        List<Object> replies = breaker.call("rider_orders_repair",
+                () -> redis.executePipelined((RedisCallback<Object>) c -> {
+                    missing.forEach((rider, orders) -> c.setCommands().sAdd(
+                            RedisKeys.riderOrders(rider).getBytes(StandardCharsets.UTF_8), bytes(orders)));
+                    stale.forEach((rider, orders) -> c.setCommands().sRem(
+                            RedisKeys.riderOrders(rider).getBytes(StandardCharsets.UTF_8), bytes(orders)));
+                    return null;
+                }));
+        long added = 0;
+        long removed = 0;
+        for (int i = 0; i < replies.size(); i++) {
+            long n = replies.get(i) instanceof Number num ? num.longValue() : 0;
+            if (i < missing.size()) {
+                added += n;
+            } else {
+                removed += n;
+            }
+        }
+        return new OrdersRepair(added, removed);
+    }
+
+    private static byte[][] bytes(List<UUID> ids) {
+        byte[][] out = new byte[ids.size()][];
+        for (int i = 0; i < ids.size(); i++) {
+            out[i] = ids.get(i).toString().getBytes(StandardCharsets.UTF_8);
         }
         return out;
     }

@@ -30,6 +30,11 @@ public final class RedisKeys {
     public static final String DISPATCH_GROUP = "dispatchers";
     /** ZSET order id → due epoch millis for delayed dispatch retries. */
     public static final String DISPATCH_DELAYED = "dispatch:delayed";
+    /**
+     * Prefix of {@link #dispatchEnqueued(UUID)}. Public because {@code lua/dispatch_move_due.lua} learns the order
+     * ids only inside the script and builds the marker key from this prefix (passed as an ARGV).
+     */
+    public static final String DISPATCH_ENQUEUED_PREFIX = "dispatch:enqueued:";
     /** HASH surge cell → multiplier. */
     public static final String SURGE_CELLS = "surge:cells";
     /** Approximate MAXLEN for {@link #orderTrail(UUID)}. */
@@ -65,6 +70,16 @@ public final class RedisKeys {
     /** SET of active order ids held by one rider. */
     public static String riderOrders(UUID riderId) {
         return RIDER_PREFIX + riderId + ":orders";
+    }
+
+    /**
+     * STRING marker "a dispatch job for this order was XADDed recently" (step 5 review). Set with a TTL of
+     * {@code app.dispatch.reconcile-min-age} in the same script as every XADD to {@link #DISPATCH_JOBS}; the
+     * reconciler does not re-enqueue an order while its marker exists, so it adds at most one job per order per
+     * reconcile-min-age even when an earlier entry is still pending (unacked) in a consumer's PEL.
+     */
+    public static String dispatchEnqueued(UUID orderId) {
+        return DISPATCH_ENQUEUED_PREFIX + orderId;
     }
 
     /** Pub/Sub channel for live tracking of one order. */
