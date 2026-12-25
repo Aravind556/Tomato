@@ -65,7 +65,7 @@ class OfferFlowIT extends DispatchITBase {
                         .findFirst().orElse(null), o -> o != null);
 
         assertThat(names(offer)).containsExactlyInAnyOrder("offer_id", "order_id", "expires_at", "pickup", "dropoff",
-                "distance_m", "batched");
+                "distance_m", "batched", "batch_with");
         assertThat(names(offer.get("pickup"))).containsExactlyInAnyOrder("lat", "lng");
         assertThat(names(offer.get("dropoff"))).containsExactlyInAnyOrder("lat", "lng");
         assertThat(offer.get("pickup").get("lat").asDouble()).isCloseTo(city.lat(), org.assertj.core.data.Offset.offset(1e-6));
@@ -130,7 +130,7 @@ class OfferFlowIT extends DispatchITBase {
         assertThat(res.headers().getFirst("Idempotent-Replayed")).isNull();
         JsonNode body = res.body();
         assertThat(names(body)).containsExactlyInAnyOrder("offer_id", "order_id", "rider_id", "status",
-                "order_status", "assigned_at", "accepted_at", "pickup", "dropoff", "distance_m", "batched");
+                "order_status", "assigned_at", "accepted_at", "pickup", "dropoff", "distance_m", "batched", "batch_with");
         assertThat(body.get("offer_id").asString()).isEqualTo(offer.toString());
         assertThat(body.get("order_id").asString()).isEqualTo(order.toString());
         assertThat(body.get("rider_id").asString()).isEqualTo(rider.toString());

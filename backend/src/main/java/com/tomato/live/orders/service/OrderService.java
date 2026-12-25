@@ -8,6 +8,7 @@ import com.tomato.live.common.security.AuthUser;
 import com.tomato.live.common.security.Role;
 import com.tomato.live.dispatch.repository.OfferRepository;
 import com.tomato.live.dispatch.service.DispatchLifecycle;
+import com.tomato.live.dispatch.service.SurgeService;
 import com.tomato.live.events.entity.OrderEvent;
 import com.tomato.live.events.entity.OrderEventType;
 import com.tomato.live.events.repository.OrderEventRepository;
@@ -62,10 +63,11 @@ public class OrderService {
     private final ApplicationEventPublisher publisher;
     private final OfferRepository offers;
     private final DispatchLifecycle dispatch;
+    private final SurgeService surge;
 
     public OrderService(OrderRepository orders, OrderEventRepository events, RestaurantRepository restaurants,
                         UserRepository users, OrderEventLog eventLog, ApplicationEventPublisher publisher,
-                        OfferRepository offers, DispatchLifecycle dispatch) {
+                        OfferRepository offers, DispatchLifecycle dispatch, SurgeService surge) {
         this.orders = orders;
         this.events = events;
         this.restaurants = restaurants;
@@ -74,6 +76,7 @@ public class OrderService {
         this.publisher = publisher;
         this.offers = offers;
         this.dispatch = dispatch;
+        this.surge = surge;
     }
 
     /** {@code replayed} = the key was already used with the same body; the order is the original one. */
@@ -115,7 +118,7 @@ public class OrderService {
         double distanceM = Geo.distanceMeters(restaurant.getLat(), restaurant.getLng(), dropoff.lat(), dropoff.lng());
         OrderPricing.requireDropoffInRange(distanceM);
         Quote quote = OrderPricing.quote(normalized.items(), distanceM, restaurant.getPrepMinutes(),
-                OrderPricing.NO_SURGE);
+                surge.multiplierAt(restaurant.getLat(), restaurant.getLng())); // read from memory, fixed into the total
 
         List<UUID> inserted = orders.insertIfAbsent(caller.id(), restaurant.getId(), normalized.itemsJson(),
                 quote.subtotal(), quote.deliveryFee(), quote.surgeMultiplier(), quote.total(), dropoff.lat(),

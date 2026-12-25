@@ -49,7 +49,8 @@ public class OrderController {
                     + "`dropoff` / `delivery_location`: `lat`, `lng` (or `lon`), `address`; default a random "
                     + "point 1-4 km from the restaurant). First call 201 + Location; the same key and body "
                     + "again → 200 with the same order and `Idempotent-Replayed: true`; the same key with a "
-                    + "different body → 422 IDEMPOTENCY_KEY_REUSED.")
+                    + "different body → 422 IDEMPOTENCY_KEY_REUSED. `surge_multiplier` is above 1 in a busy area and is "
+                    + "already part of `total`. 429 RATE_LIMITED with `Retry-After` above the per-customer limit.")
     public ResponseEntity<OrderView> create(@AuthenticationPrincipal AuthUser caller,
                                             @RequestHeader(IDEMPOTENCY_KEY) String idempotencyKey,
                                             @Valid @RequestBody CreateOrderRequest request) {

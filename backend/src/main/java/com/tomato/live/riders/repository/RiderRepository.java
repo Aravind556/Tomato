@@ -167,6 +167,11 @@ public interface RiderRepository extends JpaRepository<Rider, UUID> {
     @Query(value = "SELECT id FROM riders WHERE online", nativeQuery = true)
     List<UUID> findOnlineIds();
 
+    /** Riders that could take an order now: online with a free slot (surge supply). */
+    @Query(value = "SELECT id FROM riders WHERE online AND active_load + pending_offers < capacity",
+            nativeQuery = true)
+    List<UUID> findFreeIds();
+
     /**
      * One page of rider ids after {@code afterId} in id order (keyset paging; the {@code rider:{id}:orders} repair
      * walks the whole table this way, one page per call).

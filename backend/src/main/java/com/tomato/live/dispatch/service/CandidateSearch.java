@@ -23,7 +23,7 @@ import java.util.UUID;
  *   <li>Nobody eligible: {@link NoOfferReason#NO_RIDER_IN_RADIUS} when GEO had no rider at all within the max radius,
  *       else {@link NoOfferReason#ALL_RIDERS_FULL} (offline, full or in cooldown).</li>
  * </ol>
- * Ranking uses a {@link Scorer} (lower is better; distance today, step 7 adds a batching bonus), ties broken by rider
+ * Ranking uses a {@link Scorer} (lower is better; {@link DispatchService} re-ranks with the batching bonus), ties broken by rider
  * id so the order is deterministic.
  */
 public final class CandidateSearch {
@@ -53,7 +53,7 @@ public final class CandidateSearch {
         Set<UUID> pinged(List<UUID> riderIds);
     }
 
-    /** Ranking score, lower is better. Seam for step 7 (batching bonus). */
+    /** Ranking score, lower is better. Distance, or distance minus the batching bonus. */
     @FunctionalInterface
     public interface Scorer {
         double score(Candidate candidate);

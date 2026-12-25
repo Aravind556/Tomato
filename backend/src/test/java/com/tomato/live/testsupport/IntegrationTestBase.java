@@ -47,12 +47,18 @@ import tools.jackson.databind.json.JsonMapper;
  * still enqueued, nobody consumes them), so tests of other components never see offers made to their riders or
  * dispatch events appended to their orders' timelines. Dispatch ITs extend {@code DispatchITBase}, which turns them
  * on in its own context and closes that context after each class.
+ * <p>
+ * Step 7: rate limits, surge and batching are off too, so load-shaped tests are not throttled, prices stay at 1.00 and
+ * dispatch ranks by distance only. Their own ITs turn them on.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
         "app.eval.enabled=true",
         "app.db.reset-on-start=true",
-        "app.dispatch.enabled=false"
+        "app.dispatch.enabled=false",
+        "app.rate-limit.enabled=false",
+        "app.surge.enabled=false",
+        "app.batching.enabled=false"
 })
 public abstract class IntegrationTestBase {
 

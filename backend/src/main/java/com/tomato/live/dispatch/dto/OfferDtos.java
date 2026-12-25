@@ -20,16 +20,17 @@ public final class OfferDtos {
 
     /**
      * One live offer (grader contract: {@code offer_id}, {@code order_id}, {@code expires_at}, {@code pickup},
-     * {@code dropoff}, {@code distance_m}; plus {@code batched}). {@code pickup} is the restaurant, {@code dropoff}
+     * {@code dropoff}, {@code distance_m}; plus {@code batched} and
+     * {@code batch_with}, the order the rider already carries on the same trip, else null). {@code pickup} is the restaurant, {@code dropoff}
      * the customer, {@code distance_m} the rider's distance to the restaurant when the offer was made.
      */
     public record OfferView(UUID offerId, UUID orderId, Instant expiresAt, Point pickup, Point dropoff,
-                            Integer distanceM, boolean batched) {
+                            Integer distanceM, boolean batched, UUID batchWith) {
 
         public static OfferView of(LiveOffer o) {
             return new OfferView(o.getOfferId(), o.getOrderId(), Instant.ofEpochMilli(o.getExpiresAtMs()),
                     new Point(o.getPickupLat(), o.getPickupLng()), new Point(o.getDropoffLat(), o.getDropoffLng()),
-                    o.getDistanceM(), o.getBatched());
+                    o.getDistanceM(), o.getBatched(), o.getBatchWith());
         }
     }
 
@@ -44,7 +45,7 @@ public final class OfferDtos {
      */
     public record AssignmentView(UUID offerId, UUID orderId, UUID riderId, OfferStatus status, OrderStatus orderStatus,
                                  Instant assignedAt, Instant acceptedAt, Point pickup, Point dropoff, Integer distanceM,
-                                 boolean batched) {
+                                 boolean batched, UUID batchWith) {
 
         public static AssignmentView of(Assignment a) {
             return new AssignmentView(a.getOfferId(), a.getOrderId(), a.getRiderId(),
@@ -52,7 +53,7 @@ public final class OfferDtos {
                     a.getAssignedAtMs() == null ? null : Instant.ofEpochMilli(a.getAssignedAtMs()),
                     a.getRespondedAtMs() == null ? null : Instant.ofEpochMilli(a.getRespondedAtMs()),
                     new Point(a.getPickupLat(), a.getPickupLng()), new Point(a.getDropoffLat(), a.getDropoffLng()),
-                    a.getDistanceM(), a.getBatched());
+                    a.getDistanceM(), a.getBatched(), a.getBatchWith());
         }
     }
 

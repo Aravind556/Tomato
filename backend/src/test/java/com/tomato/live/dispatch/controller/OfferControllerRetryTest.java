@@ -41,7 +41,7 @@ class OfferControllerRetryTest {
     private final UUID offerId = UUID.randomUUID();
     private final AuthUser rider = new AuthUser(riderId, Role.RIDER);
     private final AssignmentView view = new AssignmentView(offerId, UUID.randomUUID(), riderId, OfferStatus.ACCEPTED,
-            OrderStatus.READY, Instant.now(), Instant.now(), new Point(1, 2), new Point(3, 4), 500, false);
+            OrderStatus.READY, Instant.now(), Instant.now(), new Point(1, 2), new Point(3, 4), 500, false, null);
     private final OfferService service = mock(OfferService.class);
     private final OfferController controller = new OfferController(service, TestDbRetry.fast(MAX_ATTEMPTS));
 

@@ -34,15 +34,16 @@ public interface OfferRepository extends JpaRepository<Offer, UUID> {
      * A new PENDING offer expiring {@code ttlMs} after this statement (DB clock). The partial unique index
      * {@code offers_one_pending_per_order_uq} refuses a second live offer for the order. Returns the new id and its
      * {@code expires_at} (one row), so the caller needs no second read.
+     * {@code batchWith}: the carried order's id as text, or empty for an offer that is not batched.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     @Query(value = """
-            INSERT INTO offers (order_id, rider_id, status, distance_m, batched, expires_at)
-            VALUES (:orderId, :riderId, 'PENDING', :distanceM, :batched,
+            INSERT INTO offers (order_id, rider_id, status, distance_m, batched, batch_with_order_id, expires_at)
+            VALUES (:orderId, :riderId, 'PENDING', :distanceM, :batchWith <> '', CAST(NULLIF(:batchWith, '') AS uuid),
                     statement_timestamp() + CAST(:ttlMs AS bigint) * interval '1 millisecond')
             RETURNING id AS "id", CAST(FLOOR(EXTRACT(EPOCH FROM expires_at) * 1000) AS bigint) AS "expiresAtMs"
             """, nativeQuery = true)
-    List<NewOffer> insertPending(UUID orderId, UUID riderId, int distanceM, boolean batched, long ttlMs);
+    List<NewOffer> insertPending(UUID orderId, UUID riderId, int distanceM, String batchWith, long ttlMs);
 
     /** True when the order has a PENDING offer (expired or not: an expired one is the sweeper's to settle). */
     @Query(value = "SELECT EXISTS (SELECT 1 FROM offers WHERE order_id = :orderId AND status = 'PENDING')",
@@ -135,6 +136,8 @@ public interface OfferRepository extends JpaRepository<Offer, UUID> {
 
         boolean getBatched();
 
+        UUID getBatchWith();
+
         double getPickupLat();
 
         double getPickupLng();
@@ -149,6 +152,7 @@ public interface OfferRepository extends JpaRepository<Offer, UUID> {
             SELECT f.id AS "offerId", f.order_id AS "orderId",
                    CAST(FLOOR(EXTRACT(EPOCH FROM f.expires_at) * 1000) AS bigint) AS "expiresAtMs",
                    f.distance_m AS "distanceM", f.batched AS "batched",
+                   f.batch_with_order_id AS "batchWith",
                    r.lat AS "pickupLat", r.lng AS "pickupLng", o.dropoff_lat AS "dropoffLat", o.dropoff_lng AS "dropoffLng"
               FROM offers f
               JOIN orders o ON o.id = f.order_id
@@ -196,6 +200,8 @@ public interface OfferRepository extends JpaRepository<Offer, UUID> {
 
         boolean getBatched();
 
+        UUID getBatchWith();
+
         double getPickupLat();
 
         double getPickupLng();
@@ -211,6 +217,7 @@ public interface OfferRepository extends JpaRepository<Offer, UUID> {
                    CAST(FLOOR(EXTRACT(EPOCH FROM o.assigned_at) * 1000) AS bigint) AS "assignedAtMs",
                    CAST(FLOOR(EXTRACT(EPOCH FROM f.responded_at) * 1000) AS bigint) AS "respondedAtMs",
                    f.distance_m AS "distanceM", f.batched AS "batched",
+                   f.batch_with_order_id AS "batchWith",
                    r.lat AS "pickupLat", r.lng AS "pickupLng", o.dropoff_lat AS "dropoffLat", o.dropoff_lng AS "dropoffLng"
               FROM offers f
               JOIN orders o ON o.id = f.order_id

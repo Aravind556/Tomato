@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test;
 class RedisKeysTest {
 
     /** Public String constants that are not key names. */
-    private static final Set<String> NOT_KEYS = Set.of("DISPATCH_GROUP", "ORDER_TRAIL_SUFFIX");
+    private static final Set<String> NOT_KEYS = Set.of("DISPATCH_GROUP", "ORDER_TRAIL_SUFFIX", "RATE_LIMIT_ORDERS",
+            "RATE_LIMIT_PINGS");
 
     @Test
     void everyKeyConstantAndBuilderOutputIsOwned() throws Exception {
@@ -33,7 +34,7 @@ class RedisKeysTest {
         assertThat(keys).as("key constants found by reflection").isNotEmpty();
         UUID id = UUID.randomUUID();
         keys.addAll(List.of(RedisKeys.rider(id), RedisKeys.riderOrders(id), RedisKeys.orderChannel(id),
-                RedisKeys.orderTrail(id), RedisKeys.rateLimit(id.toString(), 42), RedisKeys.dispatchEnqueued(id)));
+                RedisKeys.orderTrail(id), RedisKeys.rateLimit("orders", id.toString()), RedisKeys.dispatchEnqueued(id)));
 
         assertThat(keys).allSatisfy(k -> assertThat(RedisKeys.isOwned(k)).as(k).isTrue());
     }

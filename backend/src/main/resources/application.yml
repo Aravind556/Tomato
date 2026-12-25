@@ -180,5 +180,26 @@ app:
     trail-ttl: 2h                  # order:{id}:trail expires this long after the order's last ping
     eta-breach-interval: 15s       # how often orders past promised_at get their ETA_BREACHED event ...
     eta-breach-batch-size: 200     # ... at most this many per check
+  # Bonus features (step 7, PRD §3.9). Limits are per token subject (D5), never per IP.
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    orders-per-second: ${RATE_LIMIT_ORDERS_PER_SECOND:10}   # sustained POST /api/orders per customer ...
+    orders-burst: ${RATE_LIMIT_ORDERS_BURST:300}            # ... and how many may come at once
+    pings-per-second: ${RATE_LIMIT_PINGS_PER_SECOND:2}      # location pings per rider (checked inside ping.lua)
+    pings-burst: ${RATE_LIMIT_PINGS_BURST:20}
+  surge:
+    enabled: ${SURGE_ENABLED:true}
+    interval: 10s
+    threshold: 1.5         # waiting orders per available rider above which a cell is hot
+    full-ratio: 3.0        # ratio at which the multiplier reaches max-multiplier
+    max-multiplier: 1.5
+    min-orders: 3
+    max-radius-km: 12      # extra dispatch radius for a pickup in a hot cell
+  batching:
+    enabled: ${BATCHING_ENABLED:true}
+    pickup-radius-m: 500
+    max-bearing-degrees: 45
+    max-detour-m: 2000
+    bonus-m: 1500          # ranking bonus of a rider already going the same way (doubled in a hot cell)
   workers:
     enabled: true   # false = no background workers (schedulers, stream consumers) in this process

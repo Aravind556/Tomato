@@ -35,7 +35,7 @@ public class OfferController {
     @GetMapping
     @Operation(summary = "The rider's live offers (the rider itself)",
             description = "`{\"offers\":[{offer_id, order_id, expires_at, pickup:{lat,lng}, dropoff:{lat,lng}, "
-                    + "distance_m, batched}]}`: only PENDING offers that have not expired (database clock), oldest "
+                    + "distance_m, batched, batch_with}]}`: only PENDING offers that have not expired (database clock), oldest "
                     + "first. `pickup` is the restaurant, `dropoff` the customer, `distance_m` the rider's distance "
                     + "to the restaurant when the offer was made. 403 FORBIDDEN unless the token is this rider's.")
     public OffersResponse offers(@AuthenticationPrincipal AuthUser caller, @PathVariable UUID id) {
@@ -45,7 +45,7 @@ public class OfferController {
     @PostMapping("/{offerId}/accept")
     @Operation(summary = "Accept an offer: the order is assigned to this rider",
             description = "200 with the assignment (`offer_id`, `order_id`, `rider_id`, `status` = ACCEPTED, "
-                    + "`order_status`, `assigned_at`, `accepted_at`, `pickup`, `dropoff`, `distance_m`, `batched`). "
+                    + "`order_status`, `assigned_at`, `accepted_at`, `pickup`, `dropoff`, `distance_m`, `batched`, `batch_with`). "
                     + "Accepting an offer this rider already accepted is idempotent: 200 with the same body and "
                     + "`Idempotent-Replayed: true`. 409 OFFER_EXPIRED after `expires_at` (database clock; logged as "
                     + "OFFER_LATE_ACCEPT_REJECTED), 409 OFFER_NOT_PENDING for a declined offer, 409 "

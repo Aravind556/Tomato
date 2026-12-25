@@ -21,7 +21,7 @@ public final class OrderPricing {
 
     public static final BigDecimal BASE_DELIVERY_FEE = new BigDecimal("25.00");
     public static final BigDecimal FEE_PER_KM = new BigDecimal("8.00");
-    /** Surge is fixed at 1.00 until step 7. */
+    /** No surge (the pickup is not in a hot cell, see {@code SurgeService}). */
     public static final BigDecimal NO_SURGE = new BigDecimal("1.00");
     public static final double TRAVEL_SPEED_KMH = 20.0;
     public static final long PROMISE_BUFFER_SECONDS = 5 * 60;

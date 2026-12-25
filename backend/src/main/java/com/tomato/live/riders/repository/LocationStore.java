@@ -2,10 +2,12 @@ package com.tomato.live.riders.repository;
 
 import com.tomato.live.common.config.AppProperties;
 import com.tomato.live.common.config.RedisKeys;
+import com.tomato.live.common.geo.Geo;
+import com.tomato.live.common.ratelimit.RateLimitDecision;
 import com.tomato.live.common.redis.RedisCircuitBreaker;
+import com.tomato.live.common.redis.RedisScripts;
 import com.tomato.live.common.redis.RedisUnavailableException;
 import com.tomato.live.riders.service.SpeedModel;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -23,7 +25,6 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
@@ -57,8 +58,12 @@ public class LocationStore {
 
     private static final Logger log = LoggerFactory.getLogger(LocationStore.class);
 
-    /** Result of one ping. {@code redisNowMs} is the liveness timestamp written to {@code riders:last_seen}. */
-    public record PingResult(boolean stored, long redisNowMs, boolean cameOnline, List<UUID> activeOrderIds) {
+    /**
+     * Result of one ping. {@code redisNowMs} is the liveness timestamp written to {@code riders:last_seen}. When
+     * {@code rateLimit} is not allowed, the ping was refused and nothing was written.
+     */
+    public record PingResult(boolean stored, long redisNowMs, boolean cameOnline, List<UUID> activeOrderIds,
+                             RateLimitDecision rateLimit) {
     }
 
     /**
@@ -90,11 +95,11 @@ public class LocationStore {
     }
 
     @SuppressWarnings("rawtypes")
-    private static final RedisScript<List> PING = script("lua/ping.lua");
+    private static final RedisScript<List> PING = RedisScripts.list("lua/token_bucket.lua", "lua/ping.lua");
     @SuppressWarnings("rawtypes")
-    private static final RedisScript<List> SWEEP = script("lua/sweep.lua");
+    private static final RedisScript<List> SWEEP = RedisScripts.list("lua/sweep.lua");
     private static final RedisScript<Long> SEED = new DefaultRedisScript<>(
-            read("lua/seed_riders.lua"), Long.class);
+            RedisScripts.read("lua/seed_riders.lua"), Long.class);
 
     private final StringRedisTemplate redis;
     private final RedisCircuitBreaker breaker;
@@ -107,6 +112,9 @@ public class LocationStore {
     private final String maxSkewMs;
     private final String hashTtlMs;
     private final String trailTtlMs;
+    private final AppProperties.RateLimit rateLimit;
+    private final String pingRate; // "0" = not limited
+    private final String pingBurst;
     // seed_riders.lua (D19): never-pinged deadline shift of the riders:last_seen score, and the seeded hash TTL
     private final long neverPingedShiftMs;
     private final String seedHashTtlMs;
@@ -131,6 +139,9 @@ public class LocationStore {
         this.maxSkewMs = Long.toString(properties.riders().maxClockSkew().toMillis());
         this.hashTtlMs = Long.toString(properties.riders().riderHashTtl().toMillis());
         this.trailTtlMs = Long.toString(properties.tracking().trailTtl().toMillis());
+        this.rateLimit = properties.rateLimit();
+        this.pingRate = rateLimit.enabled() ? plain(rateLimit.pingsPerSecond()) : "0";
+        this.pingBurst = Integer.toString(rateLimit.pingsBurst());
         Duration neverPinged = properties.riders().neverPingedOfflineAfter();
         this.neverPingedShiftMs = neverPinged.minus(properties.dispatch().riderOffline()).toMillis();
         this.seedHashTtlMs = Long.toString(seedHashTtl(properties.riders().riderHashTtl(), neverPinged,
@@ -171,21 +182,27 @@ public class LocationStore {
      */
     public PingResult ping(UUID riderId, double lat, double lng, Double heading, Double speedMps, Long tsMs) {
         List<String> keys = List.of(RedisKeys.RIDERS_GEO, RedisKeys.RIDERS_LAST_SEEN, RedisKeys.rider(riderId),
-                RedisKeys.riderOrders(riderId), RedisKeys.RIDERS_CAME_ONLINE);
+                RedisKeys.riderOrders(riderId), RedisKeys.RIDERS_CAME_ONLINE,
+                RedisKeys.rateLimit(RedisKeys.RATE_LIMIT_PINGS, riderId.toString()));
         Object[] args = {riderId.toString(), plain(lat), plain(lng),
                 heading == null ? "" : plain(heading), speedMps == null ? "" : plain(speedMps),
                 tsMs == null ? "" : Long.toString(tsMs),
                 alpha, minMps, maxMps, defaultMps, maxGapMs, maxSkewMs, hashTtlMs, RedisKeys.orderChannelPrefix(),
-                RedisKeys.ORDER_TRAIL_SUFFIX, Long.toString(RedisKeys.ORDER_TRAIL_MAXLEN), trailTtlMs};
+                RedisKeys.ORDER_TRAIL_SUFFIX, Long.toString(RedisKeys.ORDER_TRAIL_MAXLEN), trailTtlMs, pingRate,
+                pingBurst};
         List<?> out = breaker.call("ping", () -> redis.execute(PING, keys, args));
         List<UUID> orders = new ArrayList<>();
-        for (int i = 3; i < out.size(); i++) {
+        for (int i = 6; i < out.size(); i++) {
             UUID orderId = uuidOrNull(out.get(i));
             if (orderId != null) {
                 orders.add(orderId);
             }
         }
-        return new PingResult(asLong(out.get(0)) == 1, asLong(out.get(1)), asLong(out.get(2)) == 1, orders);
+        return new PingResult(asLong(out.get(0)) == 1, asLong(out.get(1)), asLong(out.get(2)) == 1, orders,
+                rateLimit.enabled()
+                        ? new RateLimitDecision(asLong(out.get(3)) == 1, rateLimit.pingsBurst(), asLong(out.get(4)),
+                                asLong(out.get(5)))
+                        : RateLimitDecision.UNLIMITED);
     }
 
     /**
@@ -221,6 +238,21 @@ public class LocationStore {
     }
 
     // ------------------------------------------------------------------ dispatch support (step 5)
+
+    /** Members per GEOPOS call. */
+    private static final int POSITIONS_CHUNK = 1_000;
+
+    /** GEO positions of the given riders; a rider without one is left out (surge supply, step 7). */
+    public List<Geo.Point> positions(List<UUID> riderIds) {
+        List<Geo.Point> found = new ArrayList<>(riderIds.size());
+        for (int from = 0; from < riderIds.size(); from += POSITIONS_CHUNK) {
+            String[] members = riderIds.subList(from, Math.min(from + POSITIONS_CHUNK, riderIds.size())).stream()
+                    .map(UUID::toString).toArray(String[]::new);
+            breaker.call("positions", () -> redis.opsForGeo().position(RedisKeys.RIDERS_GEO, members)).stream()
+                    .filter(Objects::nonNull).forEach(p -> found.add(new Geo.Point(p.getY(), p.getX())));
+        }
+        return found;
+    }
 
     /**
      * Nearest riders in {@code riders:geo}: GEOSEARCH FROMLONLAT BYRADIUS ASC COUNT WITHDIST, closest first.
@@ -480,19 +512,6 @@ public class LocationStore {
     }
 
     // ------------------------------------------------------------------ helpers
-
-    @SuppressWarnings("rawtypes")
-    private static RedisScript<List> script(String path) {
-        return new DefaultRedisScript<>(read(path), List.class);
-    }
-
-    private static String read(String path) {
-        try (var in = new ClassPathResource(path).getInputStream()) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("cannot read " + path, e);
-        }
-    }
 
     /** Plain decimal text (never scientific notation) for Lua's tonumber and Redis GEOADD. */
     static String plain(double v) {

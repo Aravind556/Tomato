@@ -103,7 +103,8 @@ class TrackingServiceTest {
     private OrderView view(OrderStatus status, UUID riderId) {
         return new OrderView(orderId, status, new BigDecimal("100.00"), PaymentStatus.PAID, customer.id(),
                 restaurantId, riderId, List.of(), new BigDecimal("80.00"), new BigDecimal("20.00"), BigDecimal.ONE,
-                new DropoffView(12.99, 77.59, null), PROMISED_AT, null, null, null, PROMISED_AT, PROMISED_AT,
+                new DropoffView(12.99, 77.59, null), PROMISED_AT, null, null, false, null, null, PROMISED_AT,
+                PROMISED_AT,
                 List.of());
     }
 

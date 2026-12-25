@@ -38,7 +38,7 @@ class OrderCreateIT extends OrdersITBase {
         JsonNode o = res.body();
         assertThat(names(o)).containsExactlyInAnyOrder("id", "status", "total", "payment_status", "customer_id",
                 "restaurant_id", "rider_id", "items", "subtotal", "delivery_fee", "surge_multiplier", "dropoff",
-                "promised_at", "eta_seconds", "dispatch", "cancel_reason", "created_at", "updated_at", "timeline");
+                "promised_at", "eta_seconds", "dispatch", "batched", "batch_with", "cancel_reason", "created_at", "updated_at", "timeline");
         UUID id = UUID.fromString(o.get("id").asString());
         assertThat(res.headers().getLocation()).isNotNull();
         assertThat(res.headers().getLocation().getPath()).isEqualTo("/api/orders/" + id);

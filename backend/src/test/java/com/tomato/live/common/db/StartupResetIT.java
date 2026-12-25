@@ -126,7 +126,7 @@ class StartupResetIT extends IntegrationTestBase {
         jdbc.sql("INSERT INTO payment_events (event_id, type, outcome) VALUES ('evt_doomed', 'payment.succeeded', 'X')")
                 .update();
         // A key with one of our prefixes (a foreign key would make the reset refuse, see DbResetRunnerIT).
-        redis.opsForValue().set(RedisKeys.rateLimit("leftover", 1), "x");
+        redis.opsForValue().set(RedisKeys.rateLimit("leftover", "1"), "x");
         redis.opsForSet().add(RedisKeys.riderOrders(rider), order.toString());
 
         try (var ignored = boot(true, ADMIN_PASSWORD)) {
@@ -159,7 +159,7 @@ class StartupResetIT extends IntegrationTestBase {
     void startWithResetOnAgainstARedisHoldingAForeignKeyFailsStartupClearlyAndWipesNothing() {
         UUID customer = insertUser(Role.CUSTOMER);
         String foreignKey = "someone:elses:session";
-        String ourKey = RedisKeys.rateLimit("startup-guard", 1);
+        String ourKey = RedisKeys.rateLimit("startup-guard", "1");
         redis.opsForValue().set(foreignKey, "theirs");
         redis.opsForValue().set(ourKey, "x");
         try {
@@ -183,7 +183,7 @@ class StartupResetIT extends IntegrationTestBase {
     @Test
     void startWithResetOnAgainstAnotherDatabaseNameFailsStartupClearlyAndWipesNothing() {
         UUID customer = insertUser(Role.CUSTOMER);
-        String ourKey = RedisKeys.rateLimit("startup-guard", 2);
+        String ourKey = RedisKeys.rateLimit("startup-guard", "2");
         redis.opsForValue().set(ourKey, "x");
 
         assertThatThrownBy(() -> boot(true, ADMIN_PASSWORD, "--app.db.expected-name=someone_elses_db").close())

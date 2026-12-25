@@ -7,6 +7,7 @@
 --                              left alone)
 -- KEYS[4] rider:{id}:orders   (SET of active order ids)
 -- KEYS[5] riders:came_online  (SET, flushed to Postgres in batches)
+-- KEYS[6] rl:pings:{id}       (HASH, the rider's token bucket; token_bucket.lua is prepended to this script)
 -- ARGV[1]  rider id
 -- ARGV[2]  lat            ARGV[3] lng   (validated by the caller)
 -- ARGV[4]  heading or ''  ARGV[5] speed m/s or ''
@@ -18,8 +19,12 @@
 -- ARGV[14] Pub/Sub channel prefix for live tracking ('order:'); the channel of an order is prefix .. order_id
 -- ARGV[15] suffix of an order's trail key (prefix .. order_id .. suffix, a STREAM)
 -- ARGV[16] approximate MAXLEN of a trail   ARGV[17] TTL (ms) of a trail, refreshed by every stored ping
+-- ARGV[18] rate limit, tokens per second (0 = not limited)   ARGV[19] burst
 --
--- Returns {stored (1|0), redis_now_ms, came_online (1|0), order_id, order_id, ...}
+-- Returns {stored (1|0), redis_now_ms, came_online (1|0), allowed (1|0), tokens left, ms until the next token,
+--          order_id, order_id, ...}
+-- A ping over the rate limit (allowed = 0) changes nothing but its bucket: the pings that do get through keep the
+-- rider live.
 -- Rules (mirrored by SpeedModel.java, which the tests compare against):
 --  * last_seen is refreshed for EVERY ping, also an out-of-order one: the rider is evidently alive.
 --  * the position / hash / GEO change only when ts is newer than the stored ts (ties are ignored).
@@ -38,6 +43,16 @@ local lng = tonumber(ARGV[3])
 
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+
+local remaining, retry_ms = 0, 0
+local rate = tonumber(ARGV[18])
+if rate > 0 then
+    local allowed
+    allowed, remaining, retry_ms = take_token(KEYS[6], rate, tonumber(ARGV[19]), now)
+    if not allowed then
+        return { 0, now, 0, 0, remaining, retry_ms }
+    end
+end
 
 local ts = tonumber(ARGV[6])
 if ts == nil or ts > now + tonumber(ARGV[12]) then
@@ -118,7 +133,7 @@ end
 
 redis.call('PEXPIRE', KEYS[3], ARGV[13])
 
-local out = { stored, now, came_online }
+local out = { stored, now, came_online, 1, remaining, retry_ms }
 local orders = redis.call('SMEMBERS', KEYS[4])
 for i = 1, #orders do
     out[#out + 1] = orders[i]

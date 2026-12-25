@@ -1,5 +1,6 @@
 package com.tomato.live.admin.dto;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -18,6 +19,17 @@ public final class AdminDtos {
     }
 
     public record InvariantsResponse(long doubleAssignedOrders, long ridersOverCapacity) {
+    }
+
+    /**
+     * {@code GET /api/admin/surge}: hot geohash-6 cells, highest ratio first. {@code lat} / {@code lng} is the cell's
+     * centre; the counts cover the cell and its neighbours; {@code ratio} = waiting orders / max(1, available riders).
+     */
+    public record SurgeResponse(boolean enabled, Instant computedAt, List<SurgeCell> cells) {
+    }
+
+    public record SurgeCell(String cell, double lat, double lng, int waitingOrders, int availableRiders,
+                            double ratio, BigDecimal multiplier) {
     }
 
     /** Hikari connection pool snapshot; all zeros before the pool has started. */

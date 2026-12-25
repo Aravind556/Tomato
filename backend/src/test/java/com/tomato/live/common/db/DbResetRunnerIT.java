@@ -57,7 +57,7 @@ class DbResetRunnerIT extends IntegrationTestBase {
         UUID restaurant = insertRestaurant();
         UUID rider = insertRider(2);
         insertOrder(insertUser(Role.CUSTOMER), restaurant, rider, "PLACED", "k1");
-        redis.opsForValue().set(RedisKeys.rateLimit("leftover", 1), "x");
+        redis.opsForValue().set(RedisKeys.rateLimit("leftover", "1"), "x");
         redis.opsForGeo().add(RedisKeys.RIDERS_GEO, new Point(77.59, 12.97), rider.toString());
 
         runner.reset();
@@ -79,7 +79,7 @@ class DbResetRunnerIT extends IntegrationTestBase {
     @Test
     void applySchemaIsIdempotentKeepsDataAndDoesNotDuplicateAdmin() {
         UUID customer = insertUser(Role.CUSTOMER);
-        String kept = RedisKeys.rateLimit("kept", 1);
+        String kept = RedisKeys.rateLimit("kept", "1");
         redis.opsForValue().set(kept, "x");
 
         runner.applySchema();
@@ -123,7 +123,7 @@ class DbResetRunnerIT extends IntegrationTestBase {
     @Test
     void resetRefusesAPostgresSchemaWithAForeignTableAndTouchesNothing() {
         UUID customer = insertUser(Role.CUSTOMER);
-        String ourKey = RedisKeys.rateLimit("guard", 1);
+        String ourKey = RedisKeys.rateLimit("guard", "1");
         redis.opsForValue().set(ourKey, "x");
         jdbc.sql("CREATE TABLE public.someone_elses_table (id int)").update();
         try {
@@ -146,7 +146,7 @@ class DbResetRunnerIT extends IntegrationTestBase {
     void resetRefusesARedisWithAForeignKeyAndTouchesNothing() {
         UUID customer = insertUser(Role.CUSTOMER);
         String foreignKey = "someone:elses:key";
-        String ourKey = RedisKeys.rateLimit("guard", 2);
+        String ourKey = RedisKeys.rateLimit("guard", "2");
         redis.opsForValue().set(foreignKey, "theirs");
         redis.opsForValue().set(ourKey, "x");
         try {
@@ -172,7 +172,7 @@ class DbResetRunnerIT extends IntegrationTestBase {
         AppProperties otherDb = new AppProperties(properties.jwt(), properties.webhook(), properties.eval(),
                 new AppProperties.Db(true, "not_tomato", properties.db().criticalRetry()), properties.admin(), properties.dispatch(),
                 properties.workers(), properties.riders(), properties.redisBreaker(), properties.tracking(),
-                properties.requireRealSecrets());
+                properties.rateLimit(), properties.surge(), properties.batching(), properties.requireRealSecrets());
         DbResetRunner guarded = new DbResetRunner(dataSource, jdbc, redis, passwordEncoder, otherDb,
                 transactionManager);
 

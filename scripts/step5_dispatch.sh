@@ -83,8 +83,8 @@ now_ms() {
 }
 
 ENVELOPE='(.error|keys)==["code","details","message","request_id"]'
-OFFER_KEYS='["batched","distance_m","dropoff","expires_at","offer_id","order_id","pickup"]'
-ACCEPT_KEYS='["accepted_at","assigned_at","batched","distance_m","dropoff","offer_id","order_id","order_status","pickup","rider_id","status"]'
+OFFER_KEYS='["batch_with","batched","distance_m","dropoff","expires_at","offer_id","order_id","pickup"]'
+ACCEPT_KEYS='["accepted_at","assigned_at","batch_with","batched","distance_m","dropoff","offer_id","order_id","order_status","pickup","rider_id","status"]'
 
 # random city for this run (lat -40..40, lng -160..-30): far from Bengaluru and from earlier runs
 read -r NEAR_LAT NEAR_LNG < <(awk -v s="$RANDOM$$" 'BEGIN { srand(s); printf "%.5f %.5f\n", -40 + rand() * 80, -160 + rand() * 130 }')

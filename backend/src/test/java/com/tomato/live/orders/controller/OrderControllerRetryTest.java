@@ -216,7 +216,7 @@ class OrderControllerRetryTest {
     private static OrderView view(UUID id, OrderStatus status) {
         return new OrderView(id, status, new BigDecimal("225.00"), PaymentStatus.PENDING, null, null, null,
                 List.of(), new BigDecimal("200.00"), new BigDecimal("25.00"), new BigDecimal("1.00"), null, null,
-                null, null, null, null, null, List.of());
+                null, null, false, null, null, null, null, List.of());
     }
 
     /**
@@ -232,7 +232,7 @@ class OrderControllerRetryTest {
         private final List<Object> steps = new ArrayList<>();
 
         ScriptedOrderService() {
-            super(null, null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null, null);
         }
 
         void script(Object... next) {

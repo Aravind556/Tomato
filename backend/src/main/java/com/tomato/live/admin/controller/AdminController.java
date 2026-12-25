@@ -4,6 +4,7 @@ import com.tomato.live.admin.dto.AdminDtos;
 import com.tomato.live.admin.repository.AdminRepository;
 import com.tomato.live.common.redis.RedisCircuitBreaker;
 import com.tomato.live.dispatch.service.DispatchMetrics;
+import com.tomato.live.dispatch.service.SurgeService;
 import com.tomato.live.riders.service.RiderPresenceService;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
@@ -35,14 +36,17 @@ public class AdminController {
     private final RedisCircuitBreaker redisBreaker;
     private final RiderPresenceService presence;
     private final DispatchMetrics dispatchMetrics;
+    private final SurgeService surge;
 
     public AdminController(AdminRepository repository, DataSource dataSource, RedisCircuitBreaker redisBreaker,
-                           RiderPresenceService presence, DispatchMetrics dispatchMetrics) {
+                           RiderPresenceService presence, DispatchMetrics dispatchMetrics,
+                           SurgeService surge) {
         this.repository = repository;
         this.hikari = unwrapHikari(dataSource);
         this.redisBreaker = redisBreaker;
         this.presence = presence;
         this.dispatchMetrics = dispatchMetrics;
+        this.surge = surge;
     }
 
     @GetMapping("/riders")
@@ -60,6 +64,15 @@ public class AdminController {
     public AdminDtos.InvariantsResponse invariants() {
         AdminRepository.InvariantCounts counts = repository.countInvariantViolations();
         return new AdminDtos.InvariantsResponse(counts.getDoubleAssignedOrders(), counts.getRidersOverCapacity());
+    }
+
+    @GetMapping("/surge")
+    @Operation(summary = "Hot surge cells: waiting orders, available riders, ratio and delivery-fee multiplier")
+    public AdminDtos.SurgeResponse surge() {
+        return new AdminDtos.SurgeResponse(surge.enabled(), surge.computedAt(), surge.hotCells().stream()
+                .map(h -> new AdminDtos.SurgeCell(h.cell().geohash(), h.cell().center().lat(), h.cell().center().lng(),
+                        h.waitingOrders(), h.availableRiders(), h.ratio(), h.multiplier()))
+                .toList());
     }
 
     @GetMapping("/metrics")

@@ -84,6 +84,9 @@ public class Order {
     /** When the unfinished order was found past {@code promised_at} (one ETA_BREACHED event); null otherwise. */
     private Instant etaBreachedAt;
 
+    /** The order its rider already carried when this one joined the trip (step 7 batching); null otherwise. */
+    private UUID batchWithOrderId;
+
     @Column(insertable = false, updatable = false)
     private Instant createdAt;
 
@@ -175,6 +178,10 @@ public class Order {
 
     public Instant getAssignedAt() {
         return assignedAt;
+    }
+
+    public UUID getBatchWithOrderId() {
+        return batchWithOrderId;
     }
 
     public Instant getCreatedAt() {

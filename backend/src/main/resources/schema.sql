@@ -91,6 +91,9 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS eta_breached_at timestamptz;
 CREATE INDEX IF NOT EXISTS orders_eta_watch_idx ON orders (promised_at)
     WHERE eta_breached_at IS NULL AND status IN ('PLACED', 'ACCEPTED', 'READY', 'PICKED_UP');
 
+-- Step 7 batching: the order the rider already carried when this one was assigned to the same trip.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS batch_with_order_id uuid REFERENCES orders (id);
+
 -- The order "logs" read by AI support. seq gives a deterministic order for events written in the
 -- same transaction (at = clock_timestamp() also differs within a transaction).
 CREATE TABLE IF NOT EXISTS order_events (
@@ -127,6 +130,8 @@ CREATE TABLE IF NOT EXISTS offers (
     CONSTRAINT offers_status_chk CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED', 'EXPIRED', 'CANCELLED')),
     CONSTRAINT offers_distance_chk CHECK (distance_m IS NULL OR distance_m >= 0)
 );
+-- Step 7 batching: set (with batched = true) when the offer adds to a trip the rider already carries.
+ALTER TABLE offers ADD COLUMN IF NOT EXISTS batch_with_order_id uuid REFERENCES orders (id);
 -- At most one live offer and at most one accepted offer per order (CONTEXT.md §4).
 CREATE UNIQUE INDEX IF NOT EXISTS offers_one_pending_per_order_uq ON offers (order_id) WHERE status = 'PENDING';
 CREATE UNIQUE INDEX IF NOT EXISTS offers_one_accepted_per_order_uq ON offers (order_id) WHERE status = 'ACCEPTED';

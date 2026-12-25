@@ -26,6 +26,22 @@ public final class Geo {
         return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1.0, Math.sqrt(a)));
     }
 
+    /** Initial compass bearing from {@code a} to {@code b}, in [0, 360). */
+    public static double bearingDegrees(Point a, Point b) {
+        double phi1 = Math.toRadians(a.lat());
+        double phi2 = Math.toRadians(b.lat());
+        double dLambda = Math.toRadians(b.lng() - a.lng());
+        double y = Math.sin(dLambda) * Math.cos(phi2);
+        double x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+        return (Math.toDegrees(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    /** The smaller angle between two bearings, in [0, 180]. */
+    public static double bearingDifference(double a, double b) {
+        double d = Math.abs(a - b) % 360;
+        return d > 180 ? 360 - d : d;
+    }
+
     /**
      * A random point whose distance from (lat, lng) is uniform in [minM, maxM] metres, in a uniformly
      * random direction. Latitude is clamped to ±90, longitude wrapped into [-180, 180].

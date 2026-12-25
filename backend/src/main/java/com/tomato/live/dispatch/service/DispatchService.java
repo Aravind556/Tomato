@@ -1,6 +1,7 @@
 package com.tomato.live.dispatch.service;
 
 import com.tomato.live.common.config.AppProperties;
+import com.tomato.live.common.geo.Geo;
 import com.tomato.live.dispatch.repository.OfferRepository;
 import com.tomato.live.dispatch.service.CandidateSearch.Candidate;
 import com.tomato.live.dispatch.service.CandidateSearch.Hit;
@@ -16,6 +17,8 @@ import com.tomato.live.riders.repository.LocationStore;
 import com.tomato.live.riders.repository.RiderRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,6 +40,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>Unlocked read of the order ({@code findDispatchContext}); obsolete → stop.</li>
  *   <li>{@link CandidateSearch}: GEOSEARCH radii, ONE SQL eligibility filter per batch of hits, "has pinged" from
  *       Redis, D19(b) ranking. No transaction and no lock is held during these Redis calls.</li>
+ *   <li>Batching (step 7): one SQL read of the orders the candidates already carry; a rider whose trip fits this order
+ *       ({@link BatchMatcher}) is ranked as if it were closer. In a surge cell that bonus doubles and one larger radius
+ *       is searched last.</li>
  *   <li>For each ranked candidate (up to {@code max-offer-attempts}) one SHORT offer transaction: lock the order
  *       ({@code FOR NO KEY UPDATE}) → re-check READY / no rider / no PENDING offer → INSERT the PENDING offer
  *       ({@code expires_at = statement_timestamp() + offer-ttl}) → reserve the rider's slot with the conditional
@@ -78,11 +84,15 @@ public class DispatchService {
     private final DispatchMetrics metrics;
     private final AppProperties.Dispatch config;
     private final CandidateSearch.Settings searchSettings;
+    private final CandidateSearch.Settings surgeSearchSettings;
+    private final AppProperties.Batching batching;
+    private final BatchMatcher batchMatcher;
+    private final SurgeService surge;
 
     public DispatchService(OrderRepository orders, OfferRepository offers, RiderRepository riders,
                            OrderEventRepository events, OrderEventLog eventLog, LocationStore locations,
                            DispatchEnqueuer enqueuer, TransactionTemplate tx, DispatchMetrics metrics,
-                           AppProperties properties) {
+                           SurgeService surge, AppProperties properties) {
         this.orders = orders;
         this.offers = offers;
         this.riders = riders;
@@ -93,8 +103,20 @@ public class DispatchService {
         this.tx = tx;
         this.metrics = metrics;
         this.config = properties.dispatch();
-        this.searchSettings = new CandidateSearch.Settings(config.radiiKm(), config.candidateCount(),
-                config.maxCandidateCount(), config.unpingedFallbackAfter().toMillis());
+        this.searchSettings = searchSettings(config.radiiKm());
+        this.surge = surge;
+        this.batching = properties.batching();
+        this.batchMatcher = new BatchMatcher(batching);
+        List<Double> surgeRadii = new ArrayList<>(config.radiiKm());
+        if (properties.surge().maxRadiusKm() > config.maxRadiusKm()) {
+            surgeRadii.add(properties.surge().maxRadiusKm());
+        }
+        this.surgeSearchSettings = searchSettings(surgeRadii);
+    }
+
+    private CandidateSearch.Settings searchSettings(List<Double> radiiKm) {
+        return new CandidateSearch.Settings(radiiKm, config.candidateCount(), config.maxCandidateCount(),
+                config.unpingedFallbackAfter().toMillis());
     }
 
     /** One round for {@code orderId}. Throws when it could not complete (the job must then not be acknowledged). */
@@ -111,16 +133,22 @@ public class DispatchService {
             return Outcome.OBSOLETE;
         }
 
-        CandidateSearch.Result search = CandidateSearch.search(lookup(orderId, order), searchSettings,
+        boolean hot = surge.isHot(order.getPickupLat(), order.getPickupLng());
+        CandidateSearch.Settings settings = hot ? surgeSearchSettings : searchSettings;
+        CandidateSearch.Result search = CandidateSearch.search(lookup(orderId, order), settings,
                 order.getReadyForMs(), CandidateSearch.BY_DISTANCE);
+        Map<UUID, UUID> batchWith = batches(order, search.ranked());
+        double bonusM = hot ? 2 * batching.bonusM() : batching.bonusM();
+        List<Candidate> ranked = batchWith.isEmpty() ? search.ranked() : CandidateSearch.rank(search.ranked(),
+                c -> c.distanceM() - (batchWith.containsKey(c.riderId()) ? bonusM : 0));
 
         int tried = 0;
-        for (Candidate candidate : search.ranked()) {
+        for (Candidate candidate : ranked) {
             if (tried++ >= config.maxOfferAttempts()) {
                 break;
             }
             Attempt attempt = Objects.requireNonNull(tx.execute(status -> {
-                Attempt a = tryOffer(orderId, candidate);
+                Attempt a = tryOffer(orderId, candidate, batchWith.get(candidate.riderId()));
                 if (a == Attempt.RIDER_UNAVAILABLE) {
                     status.setRollbackOnly(); // discards the offer INSERT
                 }
@@ -148,7 +176,7 @@ public class DispatchService {
         }
         Duration retryIn = delay;
         Outcome outcome = Objects.requireNonNull(tx.execute(status -> scheduleRetry(orderId, reason, retryIn,
-                search.geoHits())));
+                settings.radiiKm().getLast(), search.geoHits())));
         if (outcome == Outcome.RETRY_SCHEDULED) {
             // after execute: committed and the JDBC connection is back in the pool (AfterCommit class doc)
             enqueuer.scheduleRetryAfterCommit(orderId, retryIn);
@@ -159,14 +187,14 @@ public class DispatchService {
 
     // ------------------------------------------------------------------ transactions
 
-    /** One offer transaction (see class doc). Must run inside a transaction. */
-    private Attempt tryOffer(UUID orderId, Candidate candidate) {
+    /** One offer transaction (see class doc). {@code batchWith}: the carried order it joins, or null. */
+    private Attempt tryOffer(UUID orderId, Candidate candidate, UUID batchWith) {
         if (!lockedAndStillWaiting(orderId)) {
             return Attempt.OBSOLETE;
         }
         int distanceM = (int) Math.round(candidate.distanceM());
-        OfferRepository.NewOffer inserted = offers.insertPending(orderId, candidate.riderId(), distanceM, false,
-                config.offerTtl().toMillis()).getFirst();
+        OfferRepository.NewOffer inserted = offers.insertPending(orderId, candidate.riderId(), distanceM,
+                batchWith == null ? "" : batchWith.toString(), config.offerTtl().toMillis()).getFirst();
         UUID offerId = inserted.getId();
         if (riders.reserveOffer(candidate.riderId()) != 1) {
             return Attempt.RIDER_UNAVAILABLE;
@@ -178,17 +206,22 @@ public class DispatchService {
         payload.put("rider_id", candidate.riderId());
         payload.put("attempt", attempt);
         payload.put("distance_m", distanceM);
-        payload.put("batched", false);
+        payload.put("batched", batchWith != null);
+        if (batchWith != null) {
+            payload.put("batch_with", batchWith);
+        }
         payload.put("rider_pinged", candidate.pinged());
         payload.put("expires_at", Instant.ofEpochMilli(expiresAtMs).toString());
         eventLog.append(orderId, OrderEventType.OFFER_CREATED, payload, null);
         log.info("event=dispatch_offer_created order_id={} offer_id={} rider_id={} attempt={} distance_m={} "
-                + "rider_pinged={}", orderId, offerId, candidate.riderId(), attempt, distanceM, candidate.pinged());
+                + "rider_pinged={} batch_with={}", orderId, offerId, candidate.riderId(), attempt, distanceM,
+                candidate.pinged(), batchWith);
         return Attempt.CREATED;
     }
 
     /** The retry transaction: attempt + (throttled) event; the caller schedules the delayed retry after it. */
-    private Outcome scheduleRetry(UUID orderId, NoOfferReason reason, Duration delay, int geoHits) {
+    private Outcome scheduleRetry(UUID orderId, NoOfferReason reason, Duration delay, double maxRadiusKm,
+                                  int geoHits) {
         if (!lockedAndStillWaiting(orderId)) {
             return Outcome.OBSOLETE;
         }
@@ -199,7 +232,7 @@ public class DispatchService {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("attempt", attempt);
             payload.put("reason", reason.name());
-            payload.put("next_radius_km", config.maxRadiusKm());
+            payload.put("next_radius_km", maxRadiusKm);
             payload.put("retry_in_s", retryInS);
             eventLog.append(orderId, OrderEventType.DISPATCH_RETRY_SCHEDULED, payload, null);
         }
@@ -262,6 +295,27 @@ public class DispatchService {
     }
 
     // ------------------------------------------------------------------ lookups (no transaction held)
+
+    /** Rider id → the carried order this one can be batched with, for the candidates whose trip fits. */
+    private Map<UUID, UUID> batches(DispatchContext order, List<Candidate> candidates) {
+        if (!batching.enabled() || candidates.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, List<BatchMatcher.Carried>> carried = new HashMap<>();
+        orders.findCarriedByRiders(RiderRepository.uuidArray(candidates.stream().map(Candidate::riderId).toList()))
+                .forEach(c -> carried.computeIfAbsent(c.getRiderId(), k -> new ArrayList<>())
+                        .add(new BatchMatcher.Carried(c.getOrderId(), OrderStatus.PICKED_UP.name().equals(c.getStatus()),
+                                new Geo.Point(c.getPickupLat(), c.getPickupLng()),
+                                new Geo.Point(c.getDropoffLat(), c.getDropoffLng()))));
+        Geo.Point pickup = new Geo.Point(order.getPickupLat(), order.getPickupLng());
+        Geo.Point dropoff = new Geo.Point(order.getDropoffLat(), order.getDropoffLng());
+        Map<UUID, UUID> batches = new HashMap<>();
+        for (Candidate c : candidates) {
+            batchMatcher.match(pickup, dropoff, c.distanceM(), carried.getOrDefault(c.riderId(), List.of()))
+                    .ifPresent(orderId -> batches.put(c.riderId(), orderId));
+        }
+        return batches;
+    }
 
     private CandidateSearch.Lookup lookup(UUID orderId, DispatchContext order) {
         long cooldownMs = config.reofferCooldown().toMillis();

@@ -79,6 +79,10 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
         double getPickupLng();
 
+        double getDropoffLat();
+
+        double getDropoffLng();
+
         /** How long the order has been READY, DB clock ({@code ready_at}, or {@code updated_at} if unknown). */
         long getReadyForMs();
 
@@ -91,6 +95,7 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
      */
     @Query(value = """
             SELECT o.status AS "status", o.rider_id AS "riderId", r.lat AS "pickupLat", r.lng AS "pickupLng",
+                   o.dropoff_lat AS "dropoffLat", o.dropoff_lng AS "dropoffLng",
                    CAST(EXTRACT(EPOCH FROM (statement_timestamp() - COALESCE(o.ready_at, o.updated_at))) * 1000
                         AS bigint) AS "readyForMs",
                    EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'PENDING')
@@ -131,13 +136,19 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             """, nativeQuery = true)
     List<Integer> bumpDispatchAttempt(UUID orderId);
 
-    /** Accept: the order gets its rider. 0 rows = the order is gone (cancelled) or already has a rider. */
+    /**
+     * Accept: the order gets its rider. 0 rows = the order is gone (cancelled) or already has a rider. A batched offer
+     * also records the carried order, if the rider still holds it now (it may have been delivered since the offer).
+     */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
-            UPDATE orders SET rider_id = :riderId, assigned_at = statement_timestamp(), updated_at = statement_timestamp()
+            UPDATE orders SET rider_id = :riderId, assigned_at = statement_timestamp(), updated_at = statement_timestamp(),
+                   batch_with_order_id = (SELECT h.id FROM offers f JOIN orders h ON h.id = f.batch_with_order_id
+                                           WHERE f.id = :offerId AND h.rider_id = :riderId
+                                             AND h.status IN ('READY', 'PICKED_UP'))
              WHERE id = :orderId AND rider_id IS NULL AND status = 'READY'
             """, nativeQuery = true)
-    int assignRider(UUID orderId, UUID riderId);
+    int assignRider(UUID orderId, UUID riderId, UUID offerId);
 
     /**
      * Reconciler (outbox): READY orders without a rider and without a PENDING offer whose last dispatch activity is
@@ -171,6 +182,56 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
              WHERE rider_id = ANY(CAST(:riderIds AS uuid[])) AND status IN ('READY', 'PICKED_UP')
             """, nativeQuery = true)
     List<HeldOrder> findHeldByRiders(String riderIds);
+
+    /** An order a rider carries, with its trip (batching). */
+    interface CarriedOrder {
+        UUID getOrderId();
+
+        UUID getRiderId();
+
+        String getStatus();
+
+        double getPickupLat();
+
+        double getPickupLng();
+
+        double getDropoffLat();
+
+        double getDropoffLng();
+    }
+
+    /** The orders the given riders carry (READY / PICKED_UP), each rider's oldest first. Uses {@code orders_rider_idx}. */
+    @Query(value = """
+            SELECT o.id AS "orderId", o.rider_id AS "riderId", o.status AS "status", r.lat AS "pickupLat",
+                   r.lng AS "pickupLng", o.dropoff_lat AS "dropoffLat", o.dropoff_lng AS "dropoffLng"
+              FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+             WHERE o.rider_id = ANY(CAST(:riderIds AS uuid[])) AND o.status IN ('READY', 'PICKED_UP')
+             ORDER BY o.assigned_at, o.id
+            """, nativeQuery = true)
+    List<CarriedOrder> findCarriedByRiders(String riderIds);
+
+    /** How many READY orders of one restaurant have neither a rider nor an offer out. */
+    interface WaitingOrders {
+        double getLat();
+
+        double getLng();
+
+        long getOrders();
+    }
+
+    /**
+     * Surge demand per restaurant: READY orders that no rider holds or is being offered. An offered order is left out
+     * because its offer already takes a slot from the supply side ({@code pending_offers}). Uses
+     * {@code orders_dispatch_backlog_idx}.
+     */
+    @Query(value = """
+            SELECT r.lat AS "lat", r.lng AS "lng", count(*) AS "orders"
+              FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+             WHERE o.status = 'READY' AND o.rider_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'PENDING')
+             GROUP BY r.id
+            """, nativeQuery = true)
+    List<WaitingOrders> countWaitingByRestaurant();
 
     /** An order just marked as past its promise. */
     interface BreachedOrder {

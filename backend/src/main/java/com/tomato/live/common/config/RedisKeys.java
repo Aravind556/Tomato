@@ -35,8 +35,9 @@ public final class RedisKeys {
      * ids only inside the script and builds the marker key from this prefix (passed as an ARGV).
      */
     public static final String DISPATCH_ENQUEUED_PREFIX = "dispatch:enqueued:";
-    /** HASH surge cell → multiplier. */
-    public static final String SURGE_CELLS = "surge:cells";
+    /** Limit names used in {@link #rateLimit(String, String)}. */
+    public static final String RATE_LIMIT_ORDERS = "orders";
+    public static final String RATE_LIMIT_PINGS = "pings";
     /** Approximate MAXLEN for {@link #orderTrail(UUID)}. */
     public static final long ORDER_TRAIL_MAXLEN = 500;
     /** Suffix of {@link #orderTrail(UUID)}; ping.lua builds the key from {@link #orderChannelPrefix()}, id and this. */
@@ -50,7 +51,7 @@ public final class RedisKeys {
 
     /** Every key this app writes starts with one of these. */
     public static final List<String> OWNED_PREFIXES =
-            List.of("riders:", RIDER_PREFIX, "dispatch:", ORDER_PREFIX, "surge:", RATE_LIMIT_PREFIX);
+            List.of("riders:", RIDER_PREFIX, "dispatch:", ORDER_PREFIX, RATE_LIMIT_PREFIX);
 
     private RedisKeys() {
     }
@@ -102,8 +103,8 @@ public final class RedisKeys {
         return ORDER_PREFIX + orderId + ORDER_TRAIL_SUFFIX;
     }
 
-    /** Rate-limit bucket for one subject (token subject) and time bucket. */
-    public static String rateLimit(String subject, long bucket) {
-        return RATE_LIMIT_PREFIX + subject + ":" + bucket;
+    /** HASH token bucket of one limit ("orders", "pings") for one token subject: tokens, at (token_bucket.lua). */
+    public static String rateLimit(String limit, String subject) {
+        return RATE_LIMIT_PREFIX + limit + ":" + subject;
     }
 }

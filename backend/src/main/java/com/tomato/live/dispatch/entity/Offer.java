@@ -37,6 +37,9 @@ public class Offer {
 
     private boolean batched;
 
+    /** The carried order this one was batched with; null unless {@code batched}. */
+    private UUID batchWithOrderId;
+
     @Column(insertable = false, updatable = false)
     private Instant createdAt;
 
@@ -69,6 +72,10 @@ public class Offer {
 
     public boolean isBatched() {
         return batched;
+    }
+
+    public UUID getBatchWithOrderId() {
+        return batchWithOrderId;
     }
 
     public Instant getCreatedAt() {

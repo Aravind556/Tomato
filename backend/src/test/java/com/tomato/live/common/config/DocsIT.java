@@ -30,7 +30,7 @@ class DocsIT extends IntegrationTestBase {
         assertThat(bearer.get("scheme").asString()).isEqualTo("bearer");
         assertThat(bearer.get("bearerFormat").asString()).isEqualTo("JWT");
         assertThat(names(spec.get("paths"))).contains("/api/eval/actors", "/api/auth/login",
-                "/api/admin/invariants", "/api/admin/riders");
+                "/api/admin/invariants", "/api/admin/riders", "/api/admin/surge");
         assertThat(names(spec.get("paths"))).doesNotContain("/error");
         // Documented schemas use the same snake_case as the wire format.
         assertThat(names(spec.get("components").get("schemas").get("EvalActorsRequest").get("properties")))

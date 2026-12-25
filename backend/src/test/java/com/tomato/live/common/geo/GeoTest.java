@@ -39,4 +39,15 @@ class GeoTest {
             assertThat(p.lng()).isBetween(-180.0, 180.0);
         }
     }
+
+    @Test
+    void bearingsFollowTheCompass() {
+        Geo.Point from = new Geo.Point(12.97, 77.59);
+        assertThat(Geo.bearingDegrees(from, new Geo.Point(13.0, 77.59))).isCloseTo(0, within(0.1));
+        assertThat(Geo.bearingDegrees(from, new Geo.Point(12.97, 77.62))).isCloseTo(90, within(0.1));
+        assertThat(Geo.bearingDegrees(from, new Geo.Point(12.94, 77.59))).isCloseTo(180, within(0.1));
+        assertThat(Geo.bearingDegrees(from, new Geo.Point(12.97, 77.56))).isCloseTo(270, within(0.1));
+        assertThat(Geo.bearingDifference(350, 10)).isCloseTo(20, within(1e-9));
+        assertThat(Geo.bearingDifference(10, 190)).isCloseTo(180, within(1e-9));
+    }
 }

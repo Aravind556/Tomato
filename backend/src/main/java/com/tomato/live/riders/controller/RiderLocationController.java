@@ -3,9 +3,11 @@ package com.tomato.live.riders.controller;
 import com.tomato.live.common.security.AuthUser;
 import com.tomato.live.riders.dto.RiderDtos.LocationPingRequest;
 import com.tomato.live.riders.dto.RiderDtos.LocationPingResponse;
+import com.tomato.live.riders.repository.LocationStore.PingResult;
 import com.tomato.live.riders.service.LocationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -38,9 +40,13 @@ public class RiderLocationController {
                     + "`stored` is false when the ping is older than the last stored one (it still counts as a "
                     + "sign of life). 403 unless the token is this rider's; 400 VALIDATION_FAILED for bad "
                     + "values; 503 SERVICE_UNAVAILABLE with a random `Retry-After` (1-5 s) while Redis is "
-                    + "unavailable.")
+                    + "unavailable; 429 RATE_LIMITED with `Retry-After` above the per-rider limit "
+                    + "(`X-RateLimit-Limit` / `X-RateLimit-Remaining` on every answer).")
     public LocationPingResponse ping(@AuthenticationPrincipal AuthUser caller, @PathVariable UUID id,
-                                     @Valid @RequestBody LocationPingRequest request) {
-        return new LocationPingResponse(locationService.ping(caller, id, request).stored());
+                                     @Valid @RequestBody LocationPingRequest request,
+                                     HttpServletResponse response) {
+        PingResult result = locationService.ping(caller, id, request);
+        result.rateLimit().enforce(response); // 429 when this ping was refused
+        return new LocationPingResponse(result.stored());
     }
 }

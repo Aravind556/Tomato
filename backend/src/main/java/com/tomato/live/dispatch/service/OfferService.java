@@ -136,7 +136,7 @@ public class OfferService {
                 throw new ApiException(ErrorCode.RIDER_AT_CAPACITY, "Rider has no free slot for this order",
                         Map.of("rider_id", riderId, "offer_id", offerId));
             }
-            if (orders.assignRider(orderId, riderId) != 1) {
+            if (orders.assignRider(orderId, riderId, offerId) != 1) {
                 throw notAvailable(orderId, offerId, order.getStatus());
             }
             Map<String, Object> payload = new LinkedHashMap<>();

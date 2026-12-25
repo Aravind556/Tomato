@@ -26,6 +26,9 @@ public record AppProperties(
         @DefaultValue Riders riders,
         @DefaultValue RedisBreaker redisBreaker,
         @DefaultValue Tracking tracking,
+        @DefaultValue RateLimit rateLimit,
+        @DefaultValue Surge surge,
+        @DefaultValue Batching batching,
         boolean requireRealSecrets) {
 
     private static final String PLACEHOLDER_MARKER = "change-me";
@@ -592,6 +595,83 @@ public record AppProperties(
             if (value == null || value.isNegative() || value.isZero()) {
                 throw new IllegalArgumentException(name + " must be a positive duration");
             }
+        }
+    }
+
+    private static void require(boolean ok, String message) {
+        if (!ok) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * Token buckets per token subject (step 7, PRD §3.9, D5). A caller may send {@code burst} requests at once and
+     * {@code per-second} sustained; more is 429 {@code RATE_LIMITED}. Webhook, eval and read endpoints are not limited.
+     *
+     * @param ordersBurst large enough for a load test that places all its orders at once as one customer
+     */
+    public record RateLimit(@DefaultValue("true") boolean enabled,
+                            @DefaultValue("10") double ordersPerSecond,
+                            @DefaultValue("300") int ordersBurst,
+                            @DefaultValue("2") double pingsPerSecond,
+                            @DefaultValue("20") int pingsBurst) {
+
+        public RateLimit {
+            require(ordersPerSecond > 0 && ordersPerSecond <= 1e6, "app.rate-limit.orders-per-second must be > 0");
+            require(ordersBurst >= 1, "app.rate-limit.orders-burst must be >= 1");
+            require(pingsPerSecond > 0 && pingsPerSecond <= 1e6, "app.rate-limit.pings-per-second must be > 0");
+            require(pingsBurst >= 1, "app.rate-limit.pings-burst must be >= 1");
+        }
+    }
+
+    /**
+     * Surge (step 7, PRD §3.9): demand / supply around each geohash-6 cell.
+     *
+     * @param interval      how often the hot cells are recomputed; a result older than three intervals is ignored
+     * @param threshold     surge starts above this many waiting orders per available rider
+     * @param fullRatio     the multiplier reaches {@code maxMultiplier} at this ratio
+     * @param minOrders     fewer waiting orders than this never surge (one order and no rider is not high demand)
+     * @param maxRadiusKm   dispatch also searches this radius for a pickup in a hot cell (when above the normal maximum)
+     */
+    public record Surge(@DefaultValue("true") boolean enabled,
+                        @DefaultValue("10s") Duration interval,
+                        @DefaultValue("1.5") double threshold,
+                        @DefaultValue("3.0") double fullRatio,
+                        @DefaultValue("1.5") double maxMultiplier,
+                        @DefaultValue("3") int minOrders,
+                        @DefaultValue("12") double maxRadiusKm) {
+
+        public Surge {
+            require(interval != null && interval.toMillis() > 0, "app.surge.interval must be a positive duration");
+            require(threshold > 0, "app.surge.threshold must be > 0");
+            require(fullRatio > threshold, "app.surge.full-ratio must be above app.surge.threshold");
+            require(maxMultiplier >= 1.1 && maxMultiplier <= 5, "app.surge.max-multiplier must be in 1.1..5");
+            require(minOrders >= 1, "app.surge.min-orders must be >= 1");
+            require(maxRadiusKm > 0 && maxRadiusKm <= 100, "app.surge.max-radius-km must be in (0, 100]");
+        }
+    }
+
+    /**
+     * Batching (step 7, PRD §3.9): prefer a rider who already carries an order going the same way.
+     *
+     * @param pickupRadiusM     the new pickup is at most this far from the carried order's pickup (or from the rider,
+     *                          once that order was picked up)
+     * @param maxBearingDegrees the two dropoffs lie at most this far apart in direction, seen from the new pickup
+     * @param maxDetourM        extra distance of serving both, compared with going straight to the farther dropoff
+     * @param bonusM            such a rider is ranked as if it were this much closer (twice this in a surge cell)
+     */
+    public record Batching(@DefaultValue("true") boolean enabled,
+                           @DefaultValue("500") double pickupRadiusM,
+                           @DefaultValue("45") double maxBearingDegrees,
+                           @DefaultValue("2000") double maxDetourM,
+                           @DefaultValue("1500") double bonusM) {
+
+        public Batching {
+            require(pickupRadiusM >= 0, "app.batching.pickup-radius-m must be >= 0");
+            require(maxBearingDegrees >= 0 && maxBearingDegrees <= 180,
+                    "app.batching.max-bearing-degrees must be in 0..180");
+            require(maxDetourM >= 0, "app.batching.max-detour-m must be >= 0");
+            require(bonusM >= 0, "app.batching.bonus-m must be >= 0");
         }
     }
 }
