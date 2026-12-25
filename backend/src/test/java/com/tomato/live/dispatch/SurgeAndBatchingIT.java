@@ -91,7 +91,89 @@ class SurgeAndBatchingIT extends DispatchITBase {
         assertThat(offer.get("batch_with").isNull()).isTrue();
     }
 
+    /**
+     * The batching bonus is 1500 m, so a rider 1900 m farther away than the nearest one loses, except in a hot cell,
+     * where the bonus doubles. {@code hot}: made hot by 4 waiting orders before any rider is around.
+     */
+    private void batchingRiderFarBehindTheNearestOne(boolean hot) {
+        City city = newCity();
+        Shop shop = newShop(city);
+        if (hot) {
+            List<UUID> waiting = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                waiting.add(readyOrderTo(shop, city.offset(2_000, 0)));
+            }
+            surge.refresh();
+            String admin = adminToken();
+            waiting.forEach(o -> assertThat(setStatus(o, admin, "CANCELLED", "demand gone").status()).isEqualTo(200));
+        }
+        assertThat(surge.isHot(city.lat(), city.lng())).isEqualTo(hot);
+        UUID carrying = pingedRider(2, city, 2_000);
+        UUID first = readyOrderTo(shop, city.offset(3_000, 0));
+        assertThat(accept(carrying, awaitOfferId(carrying, first)).status()).isEqualTo(200);
+        UUID closer = pingedRider(2, city, 100);
+
+        UUID second = readyOrderTo(shop, city.offset(3_300, 200));
+
+        assertThat(awaitOffer(hot ? carrying : closer, second).get("batched").asBoolean()).isEqualTo(hot);
+        assertDispatchInvariants(List.of(carrying, closer));
+    }
+
+    @Test
+    void theBatchingBonusDoesNotOutweighAMuchNearerRider() {
+        batchingRiderFarBehindTheNearestOne(false);
+    }
+
+    @Test
+    void inAHotCellTheBatchingBonusDoubles() {
+        batchingRiderFarBehindTheNearestOne(true);
+    }
+
+    @Test
+    void anOrderAcceptedAfterTheCarriedOneWasDeliveredIsNotBatched() {
+        City city = newCity();
+        Shop shop = newShop(city);
+        UUID rider = pingedRider(2, city, 400);
+        UUID first = readyOrderTo(shop, city.offset(3_000, 0));
+        assertThat(accept(rider, awaitOfferId(rider, first)).status()).isEqualTo(200);
+        UUID second = readyOrderTo(shop, city.offset(3_300, 200));
+        JsonNode offer = awaitOffer(rider, second);
+        assertThat(offer.get("batched").asBoolean()).isTrue();
+
+        for (String status : List.of("PICKED_UP", "DELIVERED")) {
+            assertThat(setStatus(first, riderToken(rider), status).status()).isEqualTo(200);
+        }
+        assertThat(accept(rider, UUID.fromString(offer.get("offer_id").asString())).status()).isEqualTo(200);
+
+        JsonNode order = get("/api/orders/" + second, shop.customerToken()).body();
+        assertThat(order.get("batched").asBoolean()).isFalse();
+        assertThat(order.get("batch_with").isNull()).isTrue();
+    }
+
     // ---------------------------------------------------------------- surge
+
+    @Test
+    void anOfferedOrderIsNoDemandAndAFullRiderIsNoSupply() {
+        City city = newCity();
+        Shop shop = newShop(city);
+        UUID rider = pingedRider(3, city, 100);
+        for (int i = 0; i < 3; i++) {
+            readyOrderTo(shop, city.offset(2_000, 0));
+        }
+        Awaitility.await().atMost(OFFER_WAIT).until(() -> offers(rider).size() == 3); // no free slot left
+        surge.refresh();
+        assertThat(surge.isHot(city.lat(), city.lng())).as("all three orders are being offered").isFalse();
+
+        for (int i = 0; i < 3; i++) {
+            readyOrderTo(shop, city.offset(2_000, 0));
+        }
+        surge.refresh();
+        assertThat(surge.hotCells()).filteredOn(h -> h.cell().equals(GeoCell.of(city.lat(), city.lng())))
+                .singleElement().satisfies(h -> {
+                    assertThat(h.waitingOrders()).isEqualTo(3);
+                    assertThat(h.availableRiders()).isZero();
+                });
+    }
 
     @Test
     void aBusyAreaRaisesTheDeliveryFeeOfNewOrdersOnly() {

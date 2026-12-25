@@ -7,17 +7,25 @@ import com.tomato.live.common.redis.RedisScripts;
 import com.tomato.live.common.redis.RedisUnavailableException;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 /**
  * Token buckets in Redis, one per token subject (D5: never per IP, the grader sends everything from one address), shared
- * by all app instances. Fails open: orders must keep working while Redis is down (Postgres is the source of truth).
+ * by all app instances. Fails open on every Redis error (down, out of memory, ...): orders must keep working (Postgres
+ * is the source of truth).
  * Rider pings do not come through here: {@code ping.lua} takes their token in its own round trip.
  */
 @Component
 public class RateLimiter {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimiter.class);
+    private static final long WARN_EVERY_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> TAKE =
@@ -26,6 +34,7 @@ public class RateLimiter {
     private final StringRedisTemplate redis;
     private final RedisCircuitBreaker breaker;
     private final AppProperties.RateLimit config;
+    private final AtomicLong lastWarning = new AtomicLong();
 
     public RateLimiter(StringRedisTemplate redis, RedisCircuitBreaker breaker, AppProperties properties) {
         this.redis = redis;
@@ -49,6 +58,14 @@ public class RateLimiter {
             return new RateLimitDecision(number(out.get(0)) == 1, burst, number(out.get(1)), number(out.get(2)));
         } catch (RedisUnavailableException e) {
             return RateLimitDecision.UNLIMITED; // the breaker already logs the outage
+        } catch (RuntimeException e) {
+            // Redis answered with an error, e.g. OOM when maxmemory is reached
+            long now = System.nanoTime();
+            long last = lastWarning.get();
+            if ((last == 0 || now - last > WARN_EVERY_NANOS) && lastWarning.compareAndSet(last, now)) {
+                log.warn("event=rate_limit_failed limit={} result=unlimited", limit, e);
+            }
+            return RateLimitDecision.UNLIMITED;
         }
     }
 

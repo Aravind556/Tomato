@@ -16,6 +16,7 @@ import java.util.Random;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -39,6 +40,15 @@ class RateLimiterTest {
         for (int i = 0; i < 10; i++) { // also after the breaker opened
             assertThat(limiter.takeOrder(UUID.randomUUID())).isEqualTo(RateLimitDecision.UNLIMITED);
         }
+    }
+
+    /** Redis is up but refuses writes, e.g. maxmemory reached: not an outage for the breaker, still no reason to fail. */
+    @Test
+    void ordersAreStillAcceptedWhenRedisAnswersWithAnError() {
+        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .thenThrow(new RedisSystemException("Error in execution",
+                        new IllegalStateException("OOM command not allowed when used memory > 'maxmemory'")));
+        assertThat(limiter(true).takeOrder(UUID.randomUUID())).isEqualTo(RateLimitDecision.UNLIMITED);
     }
 
     @Test
