@@ -163,6 +163,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
             HttpStatusCode statusCode, WebRequest request) {
+        if (request instanceof ServletWebRequest web && web.getResponse() != null
+                && web.getResponse().isCommitted()) {
+            // e.g. an SSE stream reaching its timeout: the status is long sent, an envelope would corrupt the body.
+            log.debug("event=error_after_commit type={}", ex.getClass().getSimpleName());
+            return null;
+        }
         HttpServletRequest servletRequest = servlet(request);
         int status = statusCode.value();
         String message = switch (ex) {

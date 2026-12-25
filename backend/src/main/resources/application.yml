@@ -169,5 +169,16 @@ app:
     open-for: ${REDIS_BREAKER_OPEN_FOR:5s}
     retry-after-min: 1s
     retry-after-max: 5s
+  # Live tracking (step 6): SSE /api/orders/{id}/track, Redis Pub/Sub order:{id}, ETA.
+  tracking:
+    heartbeat-interval: 15s        # ": heartbeat" comment on every open stream
+    emitter-timeout: 30m           # one SSE connection's lifetime; EventSource reconnects by itself
+    road-factor: 1.3               # straight-line distance x this = road distance
+    handover: 2m                   # added before pickup
+    eta-push-threshold: 15s        # push an eta event only when the ETA moved at least this much
+    max-subscribers-per-order: 20  # per instance
+    trail-ttl: 2h                  # order:{id}:trail expires this long after the order's last ping
+    eta-breach-interval: 15s       # how often orders past promised_at get their ETA_BREACHED event ...
+    eta-breach-batch-size: 200     # ... at most this many per check
   workers:
     enabled: true   # false = no background workers (schedulers, stream consumers) in this process

@@ -19,6 +19,7 @@ import com.tomato.live.orders.repository.OrderRepository;
 import com.tomato.live.orders.repository.OrderRepository.LockedOrder;
 import com.tomato.live.riders.repository.LocationStore;
 import com.tomato.live.riders.repository.RiderRepository;
+import com.tomato.live.tracking.service.TrackingPublisher;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,10 +76,11 @@ public class OfferService {
     private final DispatchEnqueuer enqueuer;
     private final TransactionTemplate tx;
     private final DispatchMetrics metrics;
+    private final TrackingPublisher tracking;
 
     public OfferService(OfferRepository offers, OrderRepository orders, RiderRepository riders, OrderEventLog eventLog,
                         LocationStore locations, DispatchEnqueuer enqueuer, TransactionTemplate tx,
-                        DispatchMetrics metrics) {
+                        DispatchMetrics metrics, TrackingPublisher tracking) {
         this.offers = offers;
         this.orders = orders;
         this.riders = riders;
@@ -87,6 +89,7 @@ public class OfferService {
         this.enqueuer = enqueuer;
         this.tx = tx;
         this.metrics = metrics;
+        this.tracking = tracking;
     }
 
     // ------------------------------------------------------------------ list
@@ -113,6 +116,7 @@ public class OfferService {
             UUID orderId = result.assignedOrderId();
             AfterCommit.run("rider_orders_add_failed", "rider_id=" + riderId + " order_id=" + orderId,
                     () -> locations.addActiveOrder(riderId, orderId));
+            tracking.riderAssigned(orderId, riderId); // step 6: SSE `assigned`; best-effort, never throws
         }
         if (!result.replayed()) {
             metrics.offerAccepted();

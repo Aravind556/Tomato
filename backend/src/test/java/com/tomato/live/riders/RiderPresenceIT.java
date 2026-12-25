@@ -571,15 +571,17 @@ class RiderPresenceIT extends RidersITBase {
         for (int i = 0; i < n; i++) {
             ids.add(UUID.randomUUID().toString()); // no riders rows: the UPDATEs match nothing, cheap
         }
-        redis.executePipelined((RedisCallback<Object>) c -> {
+        List<Object> written = redis.executePipelined((RedisCallback<Object>) c -> {
             for (String id : ids) {
                 byte[] member = id.getBytes(StandardCharsets.UTF_8);
-                c.zSetCommands().zAdd(RedisKeys.RIDERS_LAST_SEEN.getBytes(StandardCharsets.UTF_8), staleAt, member);
+                // GEO first: the background sweep may run between the two commands, and it finds riders by last_seen
                 c.geoCommands().geoAdd(RedisKeys.RIDERS_GEO.getBytes(StandardCharsets.UTF_8), new Point(LNG, LAT), member);
+                c.zSetCommands().zAdd(RedisKeys.RIDERS_LAST_SEEN.getBytes(StandardCharsets.UTF_8), staleAt, member);
             }
             return null;
         });
-        assertThat(redis.opsForZSet().score(RedisKeys.RIDERS_LAST_SEEN, ids.toArray())).doesNotContainNull();
+        // Checked on the write replies, not by reading back: the background sweep may already have taken some
+        assertThat(written).as("one GEOADD and one ZADD reply per rider").hasSize(2 * n);
         assertThat(properties.riders().maxRoundsPerTick() * properties.riders().batchSize())
                 .as("one tick can take them all").isGreaterThanOrEqualTo(n);
 

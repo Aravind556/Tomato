@@ -172,6 +172,39 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             """, nativeQuery = true)
     List<HeldOrder> findHeldByRiders(String riderIds);
 
+    /** An order just marked as past its promise. */
+    interface BreachedOrder {
+        UUID getId();
+
+        UUID getRiderId();
+
+        String getStatus();
+
+        String getPaymentStatus();
+
+        long getPromisedAtMs();
+    }
+
+    /**
+     * Marks up to {@code limit} unfinished orders whose {@code promised_at} has passed (DB clock), each order once
+     * ({@code eta_breached_at IS NULL}). {@code SKIP LOCKED}: an order being changed right now is left for the next
+     * check, so this never waits on a request, and several instances may run it at once. Uses
+     * {@code orders_eta_watch_idx}.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Query(value = """
+            UPDATE orders SET eta_breached_at = statement_timestamp(), updated_at = statement_timestamp()
+             WHERE id IN (SELECT id FROM orders
+                           WHERE eta_breached_at IS NULL AND promised_at <= statement_timestamp()
+                             AND status IN ('PLACED', 'ACCEPTED', 'READY', 'PICKED_UP')
+                           ORDER BY promised_at LIMIT :limit
+                           FOR NO KEY UPDATE SKIP LOCKED)
+               AND eta_breached_at IS NULL AND status IN ('PLACED', 'ACCEPTED', 'READY', 'PICKED_UP')
+            RETURNING id AS "id", rider_id AS "riderId", status AS "status", payment_status AS "paymentStatus",
+                      CAST(FLOOR(EXTRACT(EPOCH FROM promised_at) * 1000) AS bigint) AS "promisedAtMs"
+            """, nativeQuery = true)
+    List<BreachedOrder> markEtaBreached(int limit);
+
     /** The payment-relevant columns of an order (aliases are quoted so they map to the getters). */
     interface PaymentView {
         BigDecimal getTotal();

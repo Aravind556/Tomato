@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 class RedisKeysTest {
 
     /** Public String constants that are not key names. */
-    private static final Set<String> NOT_KEYS = Set.of("DISPATCH_GROUP");
+    private static final Set<String> NOT_KEYS = Set.of("DISPATCH_GROUP", "ORDER_TRAIL_SUFFIX");
 
     @Test
     void everyKeyConstantAndBuilderOutputIsOwned() throws Exception {
@@ -42,6 +42,14 @@ class RedisKeysTest {
     void theEnqueuedMarkerPrefixMatchesItsBuilder() {
         UUID id = UUID.randomUUID();
         assertThat(RedisKeys.dispatchEnqueued(id)).isEqualTo(RedisKeys.DISPATCH_ENQUEUED_PREFIX + id);
+    }
+
+    /** ping.lua builds the trail key from these parts. */
+    @Test
+    void theTrailPartsMatchItsBuilder() {
+        UUID id = UUID.randomUUID();
+        assertThat(RedisKeys.orderTrail(id))
+                .isEqualTo(RedisKeys.orderChannelPrefix() + id + RedisKeys.ORDER_TRAIL_SUFFIX);
     }
 
     @Test

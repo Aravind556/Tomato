@@ -25,6 +25,7 @@ public record AppProperties(
         @DefaultValue Workers workers,
         @DefaultValue Riders riders,
         @DefaultValue RedisBreaker redisBreaker,
+        @DefaultValue Tracking tracking,
         boolean requireRealSecrets) {
 
     private static final String PLACEHOLDER_MARKER = "change-me";
@@ -533,8 +534,64 @@ public record AppProperties(
      * Background workers (dispatch consumers, expiry sweeper, offline detector). Every future
      * {@code @Scheduled} / stream-consumer bean must be
      * {@code @ConditionalOnBooleanProperty(name = "app.workers.enabled", matchIfMissing = true)} so a
-     * second app context (e.g. StartupResetIT) can boot without starting them.
+     * second app context (e.g. StartupResetIT) can boot without starting them. Exception: {@code TrackingHub}'s
+     * heartbeat, which serves this instance's own open streams and does nothing without any.
      */
     public record Workers(@DefaultValue("true") boolean enabled) {
+    }
+
+    /**
+     * Live tracking (step 6, PRD §3.6).
+     *
+     * @param heartbeatInterval      SSE {@code : heartbeat} comment interval (keeps proxies from closing idle streams)
+     * @param emitterTimeout         how long one SSE connection may stay open; the client (EventSource) reconnects
+     * @param roadFactor             straight-line distance × this = estimated road distance (PRD: 1.3)
+     * @param handover               fixed time added before pickup for the restaurant handover (PRD: 2 min)
+     * @param etaPushThreshold       an {@code eta} event is pushed only when the ETA moved at least this much
+     * @param maxSubscribersPerOrder open SSE connections allowed per order on one instance (protects memory)
+     * @param trailTtl               how long {@code order:{id}:trail} outlives the order's last ping (bounds Redis memory)
+     * @param etaBreachInterval      how often orders past {@code promised_at} are looked for ({@code ETA_BREACHED})
+     * @param etaBreachBatchSize     orders marked per check at most; the rest wait for the next one
+     */
+    public record Tracking(@DefaultValue("15s") Duration heartbeatInterval,
+                           @DefaultValue("30m") Duration emitterTimeout,
+                           @DefaultValue("1.3") double roadFactor,
+                           @DefaultValue("2m") Duration handover,
+                           @DefaultValue("15s") Duration etaPushThreshold,
+                           @DefaultValue("20") int maxSubscribersPerOrder,
+                           @DefaultValue("2h") Duration trailTtl,
+                           @DefaultValue("15s") Duration etaBreachInterval,
+                           @DefaultValue("200") int etaBreachBatchSize) {
+
+        public static final Tracking DEFAULTS = new Tracking(Duration.ofSeconds(15), Duration.ofMinutes(30), 1.3,
+                Duration.ofMinutes(2), Duration.ofSeconds(15), 20, Duration.ofHours(2), Duration.ofSeconds(15), 200);
+
+        public Tracking {
+            positive(heartbeatInterval, "app.tracking.heartbeat-interval");
+            positive(emitterTimeout, "app.tracking.emitter-timeout");
+            if (!(roadFactor >= 1 && roadFactor <= 3)) {
+                throw new IllegalArgumentException("app.tracking.road-factor must be in 1..3");
+            }
+            if (handover == null || handover.isNegative()) {
+                throw new IllegalArgumentException("app.tracking.handover must be >= 0");
+            }
+            if (etaPushThreshold == null || etaPushThreshold.isNegative()) {
+                throw new IllegalArgumentException("app.tracking.eta-push-threshold must be >= 0");
+            }
+            if (maxSubscribersPerOrder < 1) {
+                throw new IllegalArgumentException("app.tracking.max-subscribers-per-order must be >= 1");
+            }
+            positive(trailTtl, "app.tracking.trail-ttl");
+            positive(etaBreachInterval, "app.tracking.eta-breach-interval");
+            if (etaBreachBatchSize < 1) {
+                throw new IllegalArgumentException("app.tracking.eta-breach-batch-size must be >= 1");
+            }
+        }
+
+        private static void positive(Duration value, String name) {
+            if (value == null || value.isNegative() || value.isZero()) {
+                throw new IllegalArgumentException(name + " must be a positive duration");
+            }
+        }
     }
 }

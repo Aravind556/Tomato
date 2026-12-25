@@ -15,6 +15,9 @@
 -- ARGV[11] max gap (ms) between two pings for a speed derived from their distance
 -- ARGV[12] max clock skew (ms): a ts further in the future is replaced by Redis now
 -- ARGV[13] TTL (ms) of rider:{id}, refreshed by every ping (an abandoned hash, e.g. of a deleted rider, expires)
+-- ARGV[14] Pub/Sub channel prefix for live tracking ('order:'); the channel of an order is prefix .. order_id
+-- ARGV[15] suffix of an order's trail key (prefix .. order_id .. suffix, a STREAM)
+-- ARGV[16] approximate MAXLEN of a trail   ARGV[17] TTL (ms) of a trail, refreshed by every stored ping
 --
 -- Returns {stored (1|0), redis_now_ms, came_online (1|0), order_id, order_id, ...}
 -- Rules (mirrored by SpeedModel.java, which the tests compare against):
@@ -120,4 +123,29 @@ local orders = redis.call('SMEMBERS', KEYS[4])
 for i = 1, #orders do
     out[#out + 1] = orders[i]
 end
+
+-- ---------------------------------------------------------------- step 6: live tracking fan-out
+-- Publish the new position to every active order of the rider and append it to the order's trail, in this same script
+-- (one round trip). Only a STORED ping: an out-of-order one must not move the rider backwards on the customer's map.
+-- Message fields: TrackingMessage.
+if stored == 1 and #orders > 0 then
+    local ewma = tonumber(redis.call('HGET', KEYS[3], 'speed_ewma'))
+    for i = 1, #orders do
+        redis.call('PUBLISH', ARGV[14] .. orders[i], cjson.encode({
+            type = 'location',
+            order_id = orders[i],
+            rider_id = id,
+            lat = lat,
+            lng = lng,
+            heading = tonumber(ARGV[4]), -- nil (absent from the JSON) when the ping had no heading
+            speed_mps = ewma,
+            ts = ts
+        }))
+        local trail = ARGV[14] .. orders[i] .. ARGV[15]
+        redis.call('XADD', trail, 'MAXLEN', '~', ARGV[16], '*',
+            'lat', ARGV[2], 'lng', ARGV[3], 'ts', string.format('%d', ts))
+        redis.call('PEXPIRE', trail, ARGV[17])
+    end
+end
+
 return out

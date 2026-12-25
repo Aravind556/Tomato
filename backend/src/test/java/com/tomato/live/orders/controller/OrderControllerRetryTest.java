@@ -2,6 +2,7 @@ package com.tomato.live.orders.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import com.tomato.live.common.db.TestDbRetry;
 import com.tomato.live.common.error.ApiException;
@@ -15,6 +16,7 @@ import com.tomato.live.orders.dto.OrderDtos.StatusChangeRequest;
 import com.tomato.live.orders.entity.OrderStatus;
 import com.tomato.live.orders.entity.PaymentStatus;
 import com.tomato.live.orders.service.OrderService;
+import com.tomato.live.tracking.service.TrackingService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
@@ -66,7 +68,8 @@ class OrderControllerRetryTest {
     @BeforeEach
     void setUp() {
         service = new ScriptedOrderService();
-        controller = new OrderController(service, TestDbRetry.fast(MAX_ATTEMPTS));
+        controller = new OrderController(service, TestDbRetry.fast(MAX_ATTEMPTS),
+                mock(TrackingService.class));
         // create() builds the Location header from the current request
         RequestContextHolder.setRequestAttributes(
                 new ServletRequestAttributes(new MockHttpServletRequest("POST", "/api/orders")));

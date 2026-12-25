@@ -81,6 +81,9 @@ public class Order {
 
     private Instant assignedAt;
 
+    /** When the unfinished order was found past {@code promised_at} (one ETA_BREACHED event); null otherwise. */
+    private Instant etaBreachedAt;
+
     @Column(insertable = false, updatable = false)
     private Instant createdAt;
 

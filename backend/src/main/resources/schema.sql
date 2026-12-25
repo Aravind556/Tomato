@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS orders (
     promised_at      timestamptz,
     ready_at         timestamptz,  -- step 5: "READY since", set by the ACCEPTED -> READY transition (DB clock)
     assigned_at      timestamptz,
+    eta_breached_at  timestamptz,  -- step 6: set once, when an unfinished order passed promised_at (ETA_BREACHED)
     created_at       timestamptz NOT NULL DEFAULT now(),
     updated_at       timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT orders_status_chk CHECK (status IN ('PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED')),
@@ -85,6 +86,10 @@ CREATE INDEX IF NOT EXISTS orders_rider_idx ON orders (rider_id) WHERE rider_id 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS ready_at timestamptz;
 -- Step 5 dispatch reconciler (outbox): READY orders still waiting for a rider, oldest dispatch activity first.
 CREATE INDEX IF NOT EXISTS orders_dispatch_backlog_idx ON orders (updated_at) WHERE status = 'READY' AND rider_id IS NULL;
+-- Step 6 ETA breach check: unfinished orders not yet marked, earliest promise first.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS eta_breached_at timestamptz;
+CREATE INDEX IF NOT EXISTS orders_eta_watch_idx ON orders (promised_at)
+    WHERE eta_breached_at IS NULL AND status IN ('PLACED', 'ACCEPTED', 'READY', 'PICKED_UP');
 
 -- The order "logs" read by AI support. seq gives a deterministic order for events written in the
 -- same transaction (at = clock_timestamp() also differs within a transaction).

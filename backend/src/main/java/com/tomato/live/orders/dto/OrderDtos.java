@@ -71,7 +71,7 @@ public final class OrderDtos {
     /**
      * The order JSON (grader contract: always {@code id}, {@code status}, {@code total}). Built from a
      * fresh read of the row and its events. {@code dispatch} is null once the order is picked up or terminal;
-     * {@code eta_seconds} stays null until tracking (step 6).
+     * {@code eta_seconds} is filled only by {@code GET /api/orders/{id}} while a rider is on the way, else null.
      */
     public record OrderView(
             UUID id,
@@ -103,6 +103,12 @@ public final class OrderDtos {
                     new DropoffView(o.getDropoffLat(), o.getDropoffLng(), o.getDropoffAddress()),
                     o.getPromisedAt(), null, DispatchView.of(o, liveOffer), o.getCancelReason(), o.getCreatedAt(),
                     o.getUpdatedAt(), events.stream().map(TimelineEntry::of).toList());
+        }
+
+        public OrderView withEtaSeconds(Long eta) {
+            return new OrderView(id, status, total, paymentStatus, customerId, restaurantId, riderId, items, subtotal,
+                    deliveryFee, surgeMultiplier, dropoff, promisedAt, eta, dispatch, cancelReason, createdAt,
+                    updatedAt, timeline);
         }
     }
 

@@ -7,6 +7,7 @@ import com.tomato.live.orders.dto.OrderDtos.CreateOrderRequest;
 import com.tomato.live.orders.dto.OrderDtos.OrderView;
 import com.tomato.live.orders.dto.OrderDtos.StatusChangeRequest;
 import com.tomato.live.orders.service.OrderService;
+import com.tomato.live.tracking.service.TrackingService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -33,10 +34,12 @@ public class OrderController {
 
     private final OrderService orderService;
     private final DbRetry dbRetry;
+    private final TrackingService tracking;
 
-    public OrderController(OrderService orderService, DbRetry dbRetry) {
+    public OrderController(OrderService orderService, DbRetry dbRetry, TrackingService tracking) {
         this.orderService = orderService;
         this.dbRetry = dbRetry;
+        this.tracking = tracking;
     }
 
     @PostMapping
@@ -62,10 +65,11 @@ public class OrderController {
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "Order with payment status, dispatch sub-state and timeline (owner, restaurant, "
+    @Operation(summary = "Order with payment status, ETA, dispatch sub-state and timeline (owner, restaurant, "
             + "assigned rider or admin)")
     public OrderView get(@AuthenticationPrincipal AuthUser caller, @PathVariable UUID id) {
-        return orderService.get(caller, id);
+        OrderView order = orderService.get(caller, id);
+        return order.withEtaSeconds(tracking.etaSeconds(order)); // Redis read, after the DB transaction ended
     }
 
     @PostMapping("/{id}/status")

@@ -39,6 +39,8 @@ public final class RedisKeys {
     public static final String SURGE_CELLS = "surge:cells";
     /** Approximate MAXLEN for {@link #orderTrail(UUID)}. */
     public static final long ORDER_TRAIL_MAXLEN = 500;
+    /** Suffix of {@link #orderTrail(UUID)}; ping.lua builds the key from {@link #orderChannelPrefix()}, id and this. */
+    public static final String ORDER_TRAIL_SUFFIX = ":trail";
     /** Pub/Sub pattern matching every {@link #orderChannel(UUID)}. */
     public static final String ORDER_CHANNEL_PATTERN = "order:*";
 
@@ -82,14 +84,22 @@ public final class RedisKeys {
         return DISPATCH_ENQUEUED_PREFIX + orderId;
     }
 
+    /** Prefix of every {@link #orderChannel(UUID)}; ping.lua appends the order id itself (one round trip). */
+    public static String orderChannelPrefix() {
+        return ORDER_PREFIX;
+    }
+
     /** Pub/Sub channel for live tracking of one order. */
     public static String orderChannel(UUID orderId) {
         return ORDER_PREFIX + orderId;
     }
 
-    /** STREAM of rider positions for one order (MAXLEN ~{@value #ORDER_TRAIL_MAXLEN}). */
+    /**
+     * STREAM of rider positions for one order: lat, lng, ts (epoch ms), one entry per stored ping while the rider
+     * holds the order (MAXLEN ~{@value #ORDER_TRAIL_MAXLEN}, TTL {@code app.tracking.trail-ttl}). Written by ping.lua.
+     */
     public static String orderTrail(UUID orderId) {
-        return ORDER_PREFIX + orderId + ":trail";
+        return ORDER_PREFIX + orderId + ORDER_TRAIL_SUFFIX;
     }
 
     /** Rate-limit bucket for one subject (token subject) and time bucket. */

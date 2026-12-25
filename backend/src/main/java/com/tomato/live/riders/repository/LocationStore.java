@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
@@ -105,6 +106,7 @@ public class LocationStore {
     private final String maxGapMs;
     private final String maxSkewMs;
     private final String hashTtlMs;
+    private final String trailTtlMs;
     // seed_riders.lua (D19): never-pinged deadline shift of the riders:last_seen score, and the seeded hash TTL
     private final long neverPingedShiftMs;
     private final String seedHashTtlMs;
@@ -128,6 +130,7 @@ public class LocationStore {
         this.maxGapMs = Long.toString(properties.dispatch().riderOffline().toMillis());
         this.maxSkewMs = Long.toString(properties.riders().maxClockSkew().toMillis());
         this.hashTtlMs = Long.toString(properties.riders().riderHashTtl().toMillis());
+        this.trailTtlMs = Long.toString(properties.tracking().trailTtl().toMillis());
         Duration neverPinged = properties.riders().neverPingedOfflineAfter();
         this.neverPingedShiftMs = neverPinged.minus(properties.dispatch().riderOffline()).toMillis();
         this.seedHashTtlMs = Long.toString(seedHashTtl(properties.riders().riderHashTtl(), neverPinged,
@@ -172,7 +175,8 @@ public class LocationStore {
         Object[] args = {riderId.toString(), plain(lat), plain(lng),
                 heading == null ? "" : plain(heading), speedMps == null ? "" : plain(speedMps),
                 tsMs == null ? "" : Long.toString(tsMs),
-                alpha, minMps, maxMps, defaultMps, maxGapMs, maxSkewMs, hashTtlMs};
+                alpha, minMps, maxMps, defaultMps, maxGapMs, maxSkewMs, hashTtlMs, RedisKeys.orderChannelPrefix(),
+                RedisKeys.ORDER_TRAIL_SUFFIX, Long.toString(RedisKeys.ORDER_TRAIL_MAXLEN), trailTtlMs};
         List<?> out = breaker.call("ping", () -> redis.execute(PING, keys, args));
         List<UUID> orders = new ArrayList<>();
         for (int i = 3; i < out.size(); i++) {
@@ -182,6 +186,38 @@ public class LocationStore {
             }
         }
         return new PingResult(asLong(out.get(0)) == 1, asLong(out.get(1)), asLong(out.get(2)) == 1, orders);
+    }
+
+    /**
+     * The rider's last stored position ({@code rider:{id}}: lat, lng, heading, ts, speed_ewma), for the tracking
+     * snapshot (step 6). Empty when the hash is missing or has no position. {@code speedMps} is the EWMA (null
+     * before the first speed sample), {@code tsMs} is null for an eval-seeded rider that never pinged.
+     */
+    public record RiderPosition(double lat, double lng, Double heading, Double speedMps, Long tsMs) {
+    }
+
+    public Optional<RiderPosition> riderPosition(UUID riderId) {
+        List<Object> v = breaker.call("rider_position", () -> redis.opsForHash()
+                .multiGet(RedisKeys.rider(riderId), List.of("lat", "lng", "heading", "speed_ewma", "ts")));
+        Double lat = doubleOrNull(v.get(0));
+        Double lng = doubleOrNull(v.get(1));
+        if (lat == null || lng == null) {
+            return Optional.empty();
+        }
+        Long ts = doubleOrNull(v.get(4)) == null ? null : doubleOrNull(v.get(4)).longValue();
+        return Optional.of(new RiderPosition(lat, lng, doubleOrNull(v.get(2)), doubleOrNull(v.get(3)), ts));
+    }
+
+    private static Double doubleOrNull(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            double d = Double.parseDouble(value.toString());
+            return Double.isFinite(d) ? d : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ dispatch support (step 5)
