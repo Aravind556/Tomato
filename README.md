@@ -142,7 +142,13 @@ The app runs on `http://localhost:8080`. The local profile starts with an empty 
 | API check, step by step | `scripts/smoke.sh` |
 | Simulator (needs Go) | `cd sim && go run .` |
 
-To run it on an Ubuntu server with HTTPS: `sudo deploy/setup.sh`.
+To run it on a server with HTTPS (needs Docker, and ports 80 and 443 open):
+
+```bash
+cd deploy
+cp .env.example .env                # fill in the address and secrets
+docker compose up -d --build        # Caddy, app, Postgres, Redis
+```
 
 ## AI usage log
 

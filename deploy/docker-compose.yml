@@ -1,4 +1,4 @@
-# Production on one server: Caddy (HTTPS) -> app -> Postgres + Redis. Values come from deploy/.env (see setup.sh).
+# Production on one server: Caddy (HTTPS) -> app -> Postgres + Redis. Values come from deploy/.env (see .env.example).
 # Only Caddy is reachable from outside. Everything restarts after a crash or reboot.
 name: tomato-live
 
