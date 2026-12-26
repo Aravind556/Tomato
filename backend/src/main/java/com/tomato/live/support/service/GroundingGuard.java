@@ -73,6 +73,8 @@ public class GroundingGuard {
             "\\b(arriv\\w*|eta|reach(es)? you|with you|at your|be there|be delivered|be here|get to you|delivery (in|within|time)"
                     + "|(get|have|expect) (it|your|delivery)|takes?|expected (in|within)|min(ute)?s? (away|to go|left))\\b");
     private static final Pattern MINUTES = regex("(\\d+)[ -]?min(?:ute)?s?\\b(?!\\s+(late|ago|behind|over|overdue|more|past|after))");
+    private static final Pattern AT_RESTAURANT = regex(
+            "\\b(arriv\\w*|reach\\w*|get|gets|be|away|heading)\\b.*\\brestaurant\\b");
     private static final Pattern PROMISE = regex("\\bpromis\\w*");
     private static final Pattern WILL_COME = regex("\\b(will|should|going to|expected to)\\s+(?!not\\b|never\\b|no\\b)(\\w+\\s+){0,3}"
             + "(arrive|reach|deliver|delivered|be there|be with)\\b|\\barriving\\b|\\bis (being )?prepar");
@@ -218,6 +220,9 @@ public class GroundingGuard {
         for (String sentence : text.split("(?<=[.!?])\\s+|\\n")) {
             Matcher m = MINUTES.matcher(sentence);
             while (m.find()) {
+                if (AT_RESTAURANT.matcher(clauseAround(m, sentence)).find()) {
+                    return Optional.of("ETA_OF_THE_RIDER"); // the ETA is the order's, at the customer's door
+                }
                 if (isEta(m.group(1), facts)) {
                     arrivalStated = true;
                 } else if (!isPromise(m.group(1), sentence, facts) && !isDelay(m, sentence, facts)) {
@@ -260,11 +265,14 @@ public class GroundingGuard {
 
     /** "The restaurant took 8 min to confirm": minutes of a recorded reason, in a clause that is not about arriving. */
     private static boolean isDelay(MatchResult minutes, String sentence, OrderFacts facts) {
-        String rest = sentence.substring(minutes.start());
-        Matcher end = CLAUSE_END.matcher(rest);
-        String clause = clauseBefore(sentence, minutes.start()) + (end.find() ? rest.substring(0, end.start()) : rest);
-        return !ARRIVAL.matcher(clause).find()
+        return !ARRIVAL.matcher(clauseAround(minutes, sentence)).find()
                 && facts.delays().stream().anyMatch(d -> minutes.group(1).equals(String.valueOf(d.minutes())));
+    }
+
+    private static String clauseAround(MatchResult match, String sentence) {
+        String rest = sentence.substring(match.start());
+        Matcher end = CLAUSE_END.matcher(rest);
+        return clauseBefore(sentence, match.start()) + (end.find() ? rest.substring(0, end.start()) : rest);
     }
 
     private static boolean isPromise(String number, String sentence, OrderFacts facts) {

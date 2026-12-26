@@ -270,6 +270,8 @@ class GroundingGuardTest {
             "PICKED_UP | true  | - | 12 | Your order is PICKED_UP. Expect delivery within 22 minutes.",
             "PICKED_UP | true  | - | 12 | Your order is PICKED_UP. You will have it in 22 minutes.",
             "PLACED    | false | - | -  | Your order is PLACED and the restaurant is getting it ready.",
+            "READY     | true  | - | 18 | Your order is READY. The rider will arrive at the restaurant in 18 minutes.",
+            "READY     | true  | - | 18 | Your order is READY. The rider is 18 minutes away from the restaurant.",
             "PICKED_UP | true  | - | 12 | Your order is PICKED_UP. See www.example.com for help.",
             "PICKED_UP | true  | 7 | 12 | Your order is PICKED_UP. No rider was free near the restaurant."
     })
@@ -303,6 +305,7 @@ class GroundingGuardTest {
             "PICKED_UP | true  | - | 12 | Your order is PICKED_UP and is being delivered now.",
             "PICKED_UP | true  | - | 12 | Your order is PICKED_UP. It'll be delivered in about 12 minutes.",
             "PICKED_UP | true  | - | 12 | Your order is PICKED_UP and is not running late.",
+            "READY     | true  | - | 18 | Your order is READY at the restaurant and should arrive in about 18 minutes.",
             "ACCEPTED  | false | - | -  | Your order is ACCEPTED. The restaurant is getting your order ready.",
             "READY     | false | - | -  | Your order is READY. There is no live ETA yet because no rider has been assigned.",
             "READY     | false | - | -  | Your order is READY. No rider is on the way yet.",

@@ -93,6 +93,8 @@ public class OrderTools {
             out.put("note", f.finished() ? "The order is finished, there is no ETA."
                     : "No live ETA: no rider with a known position is on the way.");
         } else {
+            out.put("eta_note", "eta_minutes is when the order reaches the customer. When the rider reaches the restaurant"
+                    + " is not known.");
             out.put("rider_heading_to", f.status() == OrderStatus.PICKED_UP ? "customer" : "restaurant");
             out.put("rider_distance_km", DelayClassifier.km(f.riderDistanceM()));
         }

@@ -4,7 +4,7 @@ Backend for food delivery in one city: it takes orders, finds the nearest free r
 
 **Built with** Java 21, Spring Boot 4, Postgres 16, Redis 7, Spring AI with Groq, and a load simulator in Go.
 
-**API docs:** Swagger UI at `/docs`, OpenAPI spec at `/docs/openapi.json`
+**Live:** https://15-134-245-102.sslip.io/docs (Swagger UI). The OpenAPI spec is at [`/docs/openapi.json`](https://15-134-245-102.sslip.io/docs/openapi.json).
 
 ## Feature status
 
@@ -37,7 +37,7 @@ Our simulator ran 300 orders with 100 moving riders in 2 minutes, on a laptop. S
 | Late accepts refused | 23 of 23 |
 | Orders batched onto a rider's existing trip | 42 |
 
-Behind it are 675 unit tests and 342 integration tests against real Postgres and Redis, including races between accepting, expiring and cancelling an offer.
+Behind it are 678 unit tests and 342 integration tests against real Postgres and Redis, including races between accepting, expiring and cancelling an offer.
 
 ## Architecture
 
