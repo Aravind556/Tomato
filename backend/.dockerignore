@@ -1,0 +1,4 @@
+# Only pom.xml and src/ go into the image. .env holds the LLM key.
+*
+!pom.xml
+!src/main/

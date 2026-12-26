@@ -24,6 +24,7 @@ Thumbs.db
 # Secrets
 .env
 .env.*
+!.env.example
 
 
 # Go (simulator)
@@ -40,4 +41,5 @@ coverage.*
 # Claude project rules and agent team (kept local, not published)
 CLAUDE.md
 .claude/agents/
-/docs/
+/docs/*
+!/docs/architecture.svg
