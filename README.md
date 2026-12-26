@@ -146,16 +146,7 @@ To run it on an Ubuntu server with HTTPS: `sudo deploy/setup.sh`.
 
 ## AI usage log
 
-This project was built with **Claude Code** (Anthropic). It wrote most of the code, tests and documents; I set the direction, made the decisions and ran the checks.
-
-| Step | What the AI did | What I did |
-|---|---|---|
-| Planning | Drafted the requirements and the build order | Chose the stack, the scope and a local-first, step-by-step order |
-| Backend and tests | Wrote the code and tests for each step | Tested each step and decided when it was ready to commit |
-| Review | Separate QA and code review agents looked for gaps, which were then fixed | Asked for the reviews and approved the changes |
-| Dispatch | Proposed asking several riders after 10 s | Kept to the brief: one rider at a time, 30 s each |
-| AI support | Built the tools and the answer check | Chose Spring AI, an off-topic rule and an ETA in every answer |
-| Simulator, scripts, deployment files, docs | Wrote them | Ran the simulator and the API checks |
+This was a Claude-assisted build.
 
 In the product itself, a Groq model (`openai/gpt-oss-120b`) writes the support answers. It can call four read-only tools: `get_order_status`, `get_order_timeline`, `get_rider_location_and_eta` and `get_delay_analysis`.
 
