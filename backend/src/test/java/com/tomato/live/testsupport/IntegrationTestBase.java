@@ -58,7 +58,8 @@ import tools.jackson.databind.json.JsonMapper;
         "app.dispatch.enabled=false",
         "app.rate-limit.enabled=false",
         "app.surge.enabled=false",
-        "app.batching.enabled=false"
+        "app.batching.enabled=false",
+        "app.support.llm.api-key=" // never a real LLM call from a test, whatever the shell exports
 })
 public abstract class IntegrationTestBase {
 

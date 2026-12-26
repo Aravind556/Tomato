@@ -11,6 +11,9 @@ import com.tomato.live.orders.entity.DispatchState;
 import com.tomato.live.orders.entity.OrderStatus;
 import com.tomato.live.orders.entity.PaymentStatus;
 import com.tomato.live.payments.entity.PaymentOutcome;
+import com.tomato.live.support.dto.SupportDtos;
+import com.tomato.live.support.service.DelayReason;
+import com.tomato.live.support.service.Intent;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -42,6 +45,11 @@ class VocabularyTest {
                 .containsExactly("NO_RIDER_IN_RADIUS", "ALL_RIDERS_FULL", "UNPINGED_RIDERS_ONLY");
         assertThat(names(DispatchQueue.Trigger.class))
                 .containsExactly("READY", "RETRY", "OFFER_EXPIRED", "OFFER_DECLINED", "RECONCILE");
+        assertThat(names(DelayReason.class)).containsExactly("PAYMENT_PENDING", "RESTAURANT_SLOW_ACCEPT",
+                "PREP_OVERRUN", "NO_RIDER_AVAILABLE", "OFFER_TIMEOUTS", "RIDER_FAR_FROM_PICKUP", "RIDER_STALLED",
+                "RIDER_OFFLINE", "HIGH_DEMAND_SURGE", "LONG_DISTANCE");
+        assertThat(names(Intent.class)).containsExactly("WHERE_IS_ORDER", "WHY_LATE", "OTHER");
+        assertThat(names(SupportDtos.AnsweredBy.class)).containsExactly("LLM", "TEMPLATE");
         assertThat(names(Role.class)).containsExactlyInAnyOrder("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN");
         assertThat(names(OrderEventType.class)).containsExactlyInAnyOrder(
                 "ORDER_PLACED", "ORDER_CREATE_REPLAYED", "PAYMENT_SUCCEEDED", "PAYMENT_DUPLICATE_IGNORED",

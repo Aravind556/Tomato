@@ -187,6 +187,7 @@ app:
     orders-burst: ${RATE_LIMIT_ORDERS_BURST:300}            # ... and how many may come at once
     pings-per-second: ${RATE_LIMIT_PINGS_PER_SECOND:2}      # location pings per rider (checked inside ping.lua)
     pings-burst: ${RATE_LIMIT_PINGS_BURST:20}
+    support-per-minute: ${RATE_LIMIT_SUPPORT_PER_MINUTE:10} # POST /api/support/ask per caller
   surge:
     enabled: ${SURGE_ENABLED:true}
     interval: 10s
@@ -201,5 +202,27 @@ app:
     max-bearing-degrees: 45
     max-detour-m: 2000
     bonus-m: 1500          # ranking bonus of a rider already going the same way (doubled in a hot cell)
+  # AI support and delay reasons (step 10, PRD §3.8). Delay thresholds: AppProperties.Support.
+  support:
+    slow-payment: 5m
+    slow-accept: 5m
+    slow-assign: 2m
+    offer-timeouts: 2
+    far-pickup-m: 3000
+    long-distance-m: 5000
+    stalled-for: 3m
+    stalled-within-m: 50
+    max-listed: 500
+    llm:   # any OpenAI-compatible chat API; without a key every answer comes from the template
+      base-url: ${LLM_BASE_URL:https://api.groq.com/openai/v1}
+      api-key: ${LLM_API_KEY:${GROQ_API:}}
+      model: ${LLM_MODEL:openai/gpt-oss-120b}
+      reasoning-effort: ${LLM_REASONING_EFFORT:low}   # empty = not sent
+      timeout: 5s
+      budget: 8s
+      max-tool-calls: 8
+      max-tokens: 1024
+      memory-messages: 10   # last questions + answers of a conversation, for follow-up questions
+      memory-ttl: 30m
   workers:
     enabled: true   # false = no background workers (schedulers, stream consumers) in this process

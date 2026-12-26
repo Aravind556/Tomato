@@ -19,7 +19,7 @@ class RedisKeysTest {
 
     /** Public String constants that are not key names. */
     private static final Set<String> NOT_KEYS = Set.of("DISPATCH_GROUP", "ORDER_TRAIL_SUFFIX", "RATE_LIMIT_ORDERS",
-            "RATE_LIMIT_PINGS");
+            "RATE_LIMIT_PINGS", "RATE_LIMIT_SUPPORT");
 
     @Test
     void everyKeyConstantAndBuilderOutputIsOwned() throws Exception {

@@ -29,6 +29,7 @@ public record AppProperties(
         @DefaultValue RateLimit rateLimit,
         @DefaultValue Surge surge,
         @DefaultValue Batching batching,
+        @DefaultValue Support support,
         boolean requireRealSecrets) {
 
     private static final String PLACEHOLDER_MARKER = "change-me";
@@ -614,13 +615,15 @@ public record AppProperties(
                             @DefaultValue("10") double ordersPerSecond,
                             @DefaultValue("300") int ordersBurst,
                             @DefaultValue("2") double pingsPerSecond,
-                            @DefaultValue("20") int pingsBurst) {
+                            @DefaultValue("20") int pingsBurst,
+                            @DefaultValue("10") int supportPerMinute) {
 
         public RateLimit {
             require(ordersPerSecond > 0 && ordersPerSecond <= 1e6, "app.rate-limit.orders-per-second must be > 0");
             require(ordersBurst >= 1, "app.rate-limit.orders-burst must be >= 1");
             require(pingsPerSecond > 0 && pingsPerSecond <= 1e6, "app.rate-limit.pings-per-second must be > 0");
             require(pingsBurst >= 1, "app.rate-limit.pings-burst must be >= 1");
+            require(supportPerMinute >= 1, "app.rate-limit.support-per-minute must be >= 1");
         }
     }
 
@@ -672,6 +675,93 @@ public record AppProperties(
                     "app.batching.max-bearing-degrees must be in 0..180");
             require(maxDetourM >= 0, "app.batching.max-detour-m must be >= 0");
             require(bonusM >= 0, "app.batching.bonus-m must be >= 0");
+        }
+    }
+
+    /**
+     * AI support and delay classification (step 10, PRD §3.8).
+     *
+     * @param slowPayment    a payment that took longer than this delayed the order
+     * @param slowAccept     a restaurant that took longer than this to accept delayed the order
+     * @param slowAssign     no rider within this time after READY delayed the order
+     * @param offerTimeouts  this many expired offers delayed the order
+     * @param farPickupM     the assigned rider started farther than this from the restaurant
+     * @param longDistanceM  restaurant to customer, straight line, farther than this is a long trip
+     * @param stalledFor     a rider that moved less than {@code stalledWithinM} for this long is stalled
+     * @param maxListed      unfinished orders looked at by {@code GET /api/admin/delays}
+     */
+    public record Support(@DefaultValue("5m") Duration slowPayment,
+                          @DefaultValue("5m") Duration slowAccept,
+                          @DefaultValue("2m") Duration slowAssign,
+                          @DefaultValue("2") int offerTimeouts,
+                          @DefaultValue("3000") int farPickupM,
+                          @DefaultValue("5000") int longDistanceM,
+                          @DefaultValue("3m") Duration stalledFor,
+                          @DefaultValue("50") int stalledWithinM,
+                          @DefaultValue("200") int maxListed,
+                          @DefaultValue Llm llm) {
+
+        public Support {
+            positive(slowPayment, "slow-payment");
+            positive(slowAccept, "slow-accept");
+            positive(slowAssign, "slow-assign");
+            positive(stalledFor, "stalled-for");
+            require(offerTimeouts >= 1, "app.support.offer-timeouts must be >= 1");
+            require(farPickupM > 0, "app.support.far-pickup-m must be > 0");
+            require(longDistanceM > 0, "app.support.long-distance-m must be > 0");
+            require(stalledWithinM > 0, "app.support.stalled-within-m must be > 0");
+            require(maxListed >= 1 && maxListed <= 1000, "app.support.max-listed must be in 1..1000");
+        }
+
+        private static void positive(Duration value, String name) {
+            require(value != null && value.toMillis() > 0, "app.support." + name + " must be a positive duration");
+        }
+    }
+
+    /**
+     * Any chat-completions API in the OpenAI format (Groq by default; xAI Grok = another base URL, model and key).
+     * Without an {@code apiKey} no LLM is called and every answer comes from the template.
+     *
+     * @param timeout         limit of one HTTP call
+     * @param budget          no further call is started after this much time for one question
+     * @param maxToolCalls    tool calls per question; a model that wants more is looping
+     * @param maxTokens       completion limit per call, including the model's reasoning
+     * @param reasoningEffort sent as {@code reasoning_effort}; empty = not sent (models that do not know it)
+     * @param memoryMessages  questions and answers of a conversation sent along with the next question
+     * @param memoryTtl       how long a conversation is remembered after its last message
+     */
+    public record Llm(@DefaultValue("https://api.groq.com/openai/v1") String baseUrl,
+                      @DefaultValue("") String apiKey,
+                      @DefaultValue("openai/gpt-oss-120b") String model,
+                      @DefaultValue("5s") Duration timeout,
+                      @DefaultValue("8s") Duration budget,
+                      @DefaultValue("8") int maxToolCalls,
+                      @DefaultValue("1024") int maxTokens,
+                      @DefaultValue("low") String reasoningEffort,
+                      @DefaultValue("10") int memoryMessages,
+                      @DefaultValue("30m") Duration memoryTtl) {
+
+        public Llm {
+            require(baseUrl != null && baseUrl.matches("https?://.+"),
+                    "app.support.llm.base-url (LLM_BASE_URL) must be an http(s) URL");
+            require(model != null && !model.isBlank(), "app.support.llm.model (LLM_MODEL) must be set");
+            require(timeout != null && timeout.toMillis() > 0, "app.support.llm.timeout must be a positive duration");
+            require(budget != null && budget.toMillis() > 0, "app.support.llm.budget must be a positive duration");
+            require(maxToolCalls >= 1 && maxToolCalls <= 20, "app.support.llm.max-tool-calls must be in 1..20");
+            require(memoryMessages >= 2 && memoryMessages <= 50, "app.support.llm.memory-messages must be in 2..50");
+            require(memoryTtl != null && memoryTtl.toMillis() > 0,
+                    "app.support.llm.memory-ttl must be a positive duration");
+            require(maxTokens >= 100, "app.support.llm.max-tokens must be >= 100");
+            apiKey = apiKey == null ? "" : apiKey.trim();
+        }
+
+        public boolean enabled() {
+            return !apiKey.isEmpty();
+        }
+
+        @Override
+        public String toString() {
+            return "Llm[baseUrl=" + baseUrl + ", model=" + model + ", apiKey=" + (enabled() ? "****" : "none") + "]";
         }
     }
 }

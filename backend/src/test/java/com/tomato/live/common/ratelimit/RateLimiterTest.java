@@ -27,7 +27,7 @@ class RateLimiterTest {
 
     private RateLimiter limiter(boolean enabled) {
         AppProperties properties = mock(AppProperties.class);
-        when(properties.rateLimit()).thenReturn(new AppProperties.RateLimit(enabled, 10, 300, 2, 20));
+        when(properties.rateLimit()).thenReturn(new AppProperties.RateLimit(enabled, 10, 300, 2, 20, 10));
         return new RateLimiter(redis, new RedisCircuitBreaker(AppProperties.RedisBreaker.DEFAULTS, System::nanoTime,
                 new Random(1)), properties);
     }

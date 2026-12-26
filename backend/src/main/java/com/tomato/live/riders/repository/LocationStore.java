@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Range;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
@@ -34,6 +35,7 @@ import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisGeoCommands.GeoLocation;
 import org.springframework.data.redis.connection.RedisGeoCommands.GeoSearchCommandArgs;
 import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -223,6 +225,27 @@ public class LocationStore {
         }
         Long ts = doubleOrNull(v.get(4)) == null ? null : doubleOrNull(v.get(4)).longValue();
         return Optional.of(new RiderPosition(lat, lng, doubleOrNull(v.get(2)), doubleOrNull(v.get(3)), ts));
+    }
+
+    /** One point of {@code order:{id}:trail}; {@code atMs} is the Redis time at which it was stored. */
+    public record TrailPoint(double lat, double lng, long atMs) {
+    }
+
+    /** The order's trail since {@code sinceMs}, oldest first (delay classification, step 10). */
+    public List<TrailPoint> trail(UUID orderId, long sinceMs) {
+        List<MapRecord<String, Object, Object>> records = breaker.call("trail", () -> redis.opsForStream().range(
+                RedisKeys.orderTrail(orderId),
+                Range.from(Range.Bound.inclusive(Long.toString(sinceMs))).to(Range.Bound.unbounded())));
+        List<TrailPoint> points = new ArrayList<>();
+        for (MapRecord<String, Object, Object> r : records == null ? List.<MapRecord<String, Object, Object>>of()
+                : records) {
+            Double lat = doubleOrNull(r.getValue().get("lat"));
+            Double lng = doubleOrNull(r.getValue().get("lng"));
+            if (lat != null && lng != null) {
+                points.add(new TrailPoint(lat, lng, r.getId().getTimestamp()));
+            }
+        }
+        return points;
     }
 
     private static Double doubleOrNull(Object value) {

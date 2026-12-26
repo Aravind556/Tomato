@@ -28,7 +28,7 @@ class BonusPropertiesTest {
     @Test
     void defaults() {
         AppProperties p = bind(Map.of());
-        assertThat(p.rateLimit()).isEqualTo(new AppProperties.RateLimit(true, 10, 300, 2, 20));
+        assertThat(p.rateLimit()).isEqualTo(new AppProperties.RateLimit(true, 10, 300, 2, 20, 10));
         assertThat(p.surge())
                 .isEqualTo(new AppProperties.Surge(true, Duration.ofSeconds(10), 1.5, 3.0, 1.5, 3, 12));
         assertThat(p.batching()).isEqualTo(new AppProperties.Batching(true, 500, 45, 2_000, 1_500));
@@ -37,7 +37,8 @@ class BonusPropertiesTest {
     @ParameterizedTest
     @CsvSource({
             "rate-limit.orders-per-second, 0", "rate-limit.orders-burst, 0", "rate-limit.pings-per-second, NaN",
-            "rate-limit.pings-burst, 0", "surge.interval, 0s", "surge.threshold, 0", "surge.full-ratio, 1.5",
+            "rate-limit.pings-burst, 0", "rate-limit.support-per-minute, 0",
+            "surge.interval, 0s", "surge.threshold, 0", "surge.full-ratio, 1.5",
             "surge.max-multiplier, 1.05", "surge.min-orders, 0", "surge.max-radius-km, 0",
             "batching.pickup-radius-m, -1", "batching.max-bearing-degrees, 181", "batching.max-detour-m, -1",
             "batching.bonus-m, -1"

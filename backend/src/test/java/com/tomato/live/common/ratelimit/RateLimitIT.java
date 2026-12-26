@@ -23,7 +23,8 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = {
         "app.rate-limit.enabled=true",
         "app.rate-limit.orders-per-second=0.01", "app.rate-limit.orders-burst=3",
-        "app.rate-limit.pings-per-second=0.01", "app.rate-limit.pings-burst=3"
+        "app.rate-limit.pings-per-second=0.01", "app.rate-limit.pings-burst=3",
+        "app.rate-limit.support-per-minute=1"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class RateLimitIT extends OrdersITBase {
@@ -125,6 +126,17 @@ class RateLimitIT extends OrdersITBase {
         assertThat(ok.status()).as(ok.raw()).isEqualTo(202);
         assertThat(ok.body().get("stored").asBoolean()).isTrue();
         assertThat(storedLat(rider)).isEqualTo(12.99);
+    }
+
+    @Test
+    void supportQuestionsHaveTheirOwnLimit() {
+        Actors a = actors();
+        String body = "{\"order_id\":\"" + order(a).body().get("id").asString() + "\",\"question\":\"Where is it?\"}";
+        assertThat(post("/api/support/ask", a.customerToken(), body).status()).isEqualTo(200);
+        ApiResponse refused = post("/api/support/ask", a.customerToken(), body);
+        assertErrorEnvelope(refused, 429, "RATE_LIMITED");
+        assertThat(Integer.parseInt(refused.headers().getFirst("Retry-After"))).isBetween(1, 60);
+        assertThat(order(a).status()).as("orders are not affected").isEqualTo(201);
     }
 
     private double storedLat(UUID rider) {

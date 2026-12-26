@@ -38,6 +38,7 @@ public final class RedisKeys {
     /** Limit names used in {@link #rateLimit(String, String)}. */
     public static final String RATE_LIMIT_ORDERS = "orders";
     public static final String RATE_LIMIT_PINGS = "pings";
+    public static final String RATE_LIMIT_SUPPORT = "support";
     /** Approximate MAXLEN for {@link #orderTrail(UUID)}. */
     public static final long ORDER_TRAIL_MAXLEN = 500;
     /** Suffix of {@link #orderTrail(UUID)}; ping.lua builds the key from {@link #orderChannelPrefix()}, id and this. */
@@ -103,7 +104,7 @@ public final class RedisKeys {
         return ORDER_PREFIX + orderId + ORDER_TRAIL_SUFFIX;
     }
 
-    /** HASH token bucket of one limit ("orders", "pings") for one token subject: tokens, at (token_bucket.lua). */
+    /** HASH token bucket of one limit ("orders", "pings", "support") for one token subject: tokens, at (token_bucket.lua). */
     public static String rateLimit(String limit, String subject) {
         return RATE_LIMIT_PREFIX + limit + ":" + subject;
     }

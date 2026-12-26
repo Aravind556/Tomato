@@ -47,6 +47,12 @@ public class RateLimiter {
         return take(RedisKeys.RATE_LIMIT_ORDERS, subject, config.ordersPerSecond(), config.ordersBurst());
     }
 
+    /** One token for {@code POST /api/support/ask} (each question may cost an LLM call). */
+    public RateLimitDecision takeSupport(UUID subject) {
+        return take(RedisKeys.RATE_LIMIT_SUPPORT, subject, config.supportPerMinute() / 60.0,
+                config.supportPerMinute());
+    }
+
     private RateLimitDecision take(String limit, UUID subject, double perSecond, int burst) {
         if (!config.enabled()) {
             return RateLimitDecision.UNLIMITED;

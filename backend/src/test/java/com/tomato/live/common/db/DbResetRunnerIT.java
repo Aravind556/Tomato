@@ -172,7 +172,8 @@ class DbResetRunnerIT extends IntegrationTestBase {
         AppProperties otherDb = new AppProperties(properties.jwt(), properties.webhook(), properties.eval(),
                 new AppProperties.Db(true, "not_tomato", properties.db().criticalRetry()), properties.admin(), properties.dispatch(),
                 properties.workers(), properties.riders(), properties.redisBreaker(), properties.tracking(),
-                properties.rateLimit(), properties.surge(), properties.batching(), properties.requireRealSecrets());
+                properties.rateLimit(), properties.surge(), properties.batching(), properties.support(),
+                properties.requireRealSecrets());
         DbResetRunner guarded = new DbResetRunner(dataSource, jdbc, redis, passwordEncoder, otherDb,
                 transactionManager);
 
