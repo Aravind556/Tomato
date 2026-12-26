@@ -47,9 +47,9 @@ When the restaurant marks an order READY, the API only queues a job. A worker fi
 
 The offer flow step by step, the order states, the data model and the tradeoffs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Three hard questions
+## How the hard parts work
 
-### How do you prevent double assignment?
+### No double assignment
 
 The database guarantees it, so it holds with any number of workers.
 
@@ -59,11 +59,11 @@ The database guarantees it, so it holds with any number of workers.
 
 `GET /api/admin/invariants` counts violations live. Both numbers must always be 0.
 
-### What happens when a rider accepts after the timeout?
+### Accepting after the timeout
 
-They get `409 OFFER_EXPIRED`. The accept succeeds only if the offer is still open and not expired **by the database clock**, so a rider's phone clock does not matter. If the accept and the expiry happen at the same moment, only one of them can win. The rider's slot is freed and the next rider is asked.
+A late rider gets `409 OFFER_EXPIRED`. The accept succeeds only if the offer is still open and not expired **by the database clock**, so a rider's phone clock does not matter. If the accept and the expiry happen at the same moment, only one of them can win. The rider's slot is freed and the next rider is asked.
 
-### How do location writes scale?
+### Location writes at scale
 
 A ping is **one Redis script and never touches Postgres**. That single call updates the position, marks the rider online and publishes to the orders they carry. 5,000 riders pinging every 5 seconds are about 1,000 small in-memory writes per second. For more cities, the positions can be split into one Redis key per city.
 
